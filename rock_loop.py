@@ -32,6 +32,7 @@ import json
 import math
 import os
 import random
+import re
 import shutil
 import signal
 import subprocess
@@ -515,6 +516,46 @@ class Device:
         cmd = (f"input swipe {jx1} {jy1} {jx2} {jy2} {int(walk_ms)} & "
                f"input swipe {c1[0]} {c1[1]} {c2[0]} {c2[1]} {int(turn_ms)}; wait")
         self.sh(cmd, timeout=max(walk_ms, turn_ms) / 1000 + 12)
+
+    def walk_and_turn_interleave(self, walk_ms, turn_px, turn_ms, chunks=8):
+        """เดินตรงสลับกับลากกล้องชิ้นเล็กๆ ต่อเนื่อง (ไม่ต้องใช้สองนิ้วพร้อมกัน ใช้ได้กับ input swipe) เดินช่วงละ walk_ms/chunks
+        แล้วลากกล้อง turn_px/chunks ใน turn_ms/chunks -> ดูเหมือนเดินไปหมุนไป ไม่มีจังหวะที่นิ้วทับกัน"""
+        w, c, t = walk_ms / chunks, turn_px / chunks, turn_ms / chunks
+        for _ in range(chunks):
+            self.joystick(0, -1, w)
+            self.camera_drag(c, 0, t)
+
+    def walk_and_turn_mt(self, walk_ms, turn_px, turn_ms, rng):
+        """สองนิ้วจริง (multi-touch) ด้วย sendevent: นิ้วที่ 0 = จอยค้างดันขึ้น, นิ้วที่ 1 = ลากกล้อง ต้องรู้ช่วงพิกัดสัมผัสจาก probe-touch
+        rng = {"dev","maxx","maxy"} (ทดลอง: ถ้าเครื่องไม่รองรับ multi-touch แบบ type B จะไม่เห็นกล้องหมุน)"""
+        dev = rng["dev"]
+        H, W = self.last.raw_shape[0], self.last.raw_shape[1]
+        sc = lambda x, y: (int(x * rng["maxx"] / max(1, W - 1)), int(y * rng["maxy"] / max(1, H - 1)))
+        cx, cy = self.last.A("joy_center")
+        r = ANCHORS["joy_radius"] * self.last.sy
+        jx, jy = sc(*self.last.to_touch(cx, cy - r * 0.8))
+        sx, sy = self.last.A("camera_start")
+        a = sc(*self.last.to_touch(sx, sy))
+        b = sc(*self.last.to_touch(sx + turn_px, sy))
+        ev = lambda t, c, v: f"sendevent {dev} {t} {c} {v};"
+        tid0, tid1 = 3100 + int(time.time()) % 3000, 4100 + int(time.time()) % 3000
+        steps = max(8, int(turn_ms / 40))
+        dt = turn_ms / 1000.0 / steps
+        sc_ = ev(3, 47, 0) + ev(3, 57, tid0) + ev(3, 53, jx) + ev(3, 54, jy)
+        sc_ += ev(3, 47, 1) + ev(3, 57, tid1) + ev(3, 53, a[0]) + ev(3, 54, a[1]) + ev(1, 330, 1) + ev(0, 0, 0)
+        up = False
+        for i in range(1, steps + 1):
+            x = int(a[0] + (b[0] - a[0]) * i / steps)
+            y = int(a[1] + (b[1] - a[1]) * i / steps)
+            sc_ += ev(3, 47, 1) + ev(3, 53, x) + ev(3, 54, y) + ev(0, 0, 0) + f"sleep {dt:.3f};"
+            if not up and i * dt * 1000 >= walk_ms:
+                sc_ += ev(3, 47, 0) + ev(3, 57, 4294967295) + ev(0, 0, 0)
+                up = True
+        sc_ += ev(3, 47, 1) + ev(3, 57, 4294967295) + ev(0, 0, 0)            # ยกนิ้วกล้องก่อน (ลากเสร็จ)
+        if not up:                                                           # จอยยังค้างอยู่ -> ค้างต่อจนครบเวลาเดินแล้วค่อยปล่อย
+            sc_ += f"sleep {max(0.0, (walk_ms - turn_ms) / 1000.0):.3f};" + ev(3, 47, 0) + ev(3, 57, 4294967295) + ev(0, 0, 0)
+        sc_ += ev(1, 330, 0) + ev(0, 0, 0)
+        self.sh(sc_, timeout=max(walk_ms, turn_ms) / 1000 + 20)
 
     def camera_available(self):
         return TOUCH_BACKEND["camera"] != "none"
@@ -2382,9 +2423,11 @@ class RockLoop:
         blocked = no_prog = stalls = walks = peeks = 0
         last_dist = last_seg = None
         last_inlane, last_t = False, None
+        walked_last, last_y = False, None
         for step in range(APPROACH_MAX_STEPS):
             fr = self.frame()
             feet = fr.A("char_feet")
+            walked_now, walked_last = walked_last, False
             if step >= 1 and self.near_pixels(fr) >= NEAR_PIX and (no_prog >= 2 or stalls >= 1 or (last_dist is not None and last_dist <= NEAR_TRUST_DIST * fr.sy)):
                 ui("📍 ชิดหินแล้ว (หินบังตัว/เดินไม่ไป) → กดตี")      # ตัวละครชิดหินก้อนหน้า (อาจไม่ใช่ก้อนที่ล็อก) ก็ตีก้อนนั้นเลย
                 return self._arrived(fr)
@@ -2392,6 +2435,8 @@ class RockLoop:
             rocks = [r for r in rocks if not self.blacklisted(r)]
             same = sorted((r for r in rocks if math.hypot(r["base"][0] - last[0], r["base"][1] - last[1]) < LOCK_RADIUS * fr.sx),
                           key=lambda r: math.hypot(r["base"][0] - last[0], r["base"][1] - last[1]))
+            if walked_now and last_y is not None:                # เพิ่งเดินหน้า: หินก้อนเดิมต้องเลื่อนลงมาหาตัว (y ไม่น้อยลง) ถ้าหายไปอยู่ไกลกว่าเดิม = เห็นก้อนอื่น ไม่ใช่ก้อนเดิม
+                same = [r for r in same if r["base"][1] >= last_y - 20 * fr.sy]
             tgt = same[0] if same else None                      # ล็อกก้อนเดิมเท่านั้น ไม่สลับไปก้อนอื่น
             if tgt is None:
                 lost += 1
@@ -2404,7 +2449,7 @@ class RockLoop:
                     # หินอยู่หน้าตัวละครแต่ถูกตัวละครบัง/หายตอนใกล้: ยังไม่ถึงระดับชิดเท้า -> เดินตรงเข้าตามระยะที่วัดไว้ก่อนหายแล้วค่อยกดตี
                     span_l = max(1.0, feet[1] - fr.A("char_head")[1])
                     if last_t > ARRIVE_T:
-                        ms_l = int(min(1200, max(250, (last_t - REACH_LEVELS[0]) * span_l * WALK_MS_PER_PX * 0.8)))
+                        ms_l = int(min(2500, max(250, (last_t - REACH_LEVELS[0]) * span_l * WALK_MS_PER_PX * 0.8)))
                         ui(f"📍 หินถูกตัวละครบัง ยังไม่ชิดเท้า → เดินตรงเข้าอีก {ms_l}ms แล้วกดตี")
                         log(f"[เดิน] หายตอน t={last_t:.2f} เดินตรง {ms_l}ms")
                         d.joystick(0, -1, ms_l)
@@ -2419,6 +2464,7 @@ class RockLoop:
                     return None                                  # mine_one -> find_target -> scan360 แล้วหันตรงตามขั้นตอนใหม่
                 continue
             lost, last = 0, tgt["base"]
+            last_y = tgt["base"][1]
             dx, dy = tgt["base"][0] - feet[0], tgt["base"][1] - feet[1]
             dist = math.hypot(dx, dy)
             seg = seg_dist(fr, tgt["base"])
@@ -2470,6 +2516,7 @@ class RockLoop:
                 ui(f"🚶 เดิน ห่าง {dist:.0f}")
                 log(f"[เดิน] dx={dx:+.0f} dy={dy:+.0f} นาน {ms}ms (กล้องไม่หมุน ใช้จอยทิศตรง)")
             before = fr.img
+            walked_last = abs(dx) < 1e-6 and dy < 0 or not self.cam.ok     # เดินตรงหน้า (หินต้องเลื่อนลงมาหาตัว)
             d.joystick(dx, dy, ms)
             nap(0.15)
             fr2 = d.grab()
@@ -2502,6 +2549,10 @@ class RockLoop:
             nap(0.4)
             fr = self.frame()
             bar = read_target_bar(fr)
+            if bar["engaged"] and bar["hp"] <= 0.02:             # ตีโดนแต่เลือดอ่านได้ 0 = ภาพยังไหล/ถูกเลขดาเมจบัง รอแล้วอ่านใหม่
+                nap(0.35)
+                fr = self.frame()
+                bar = read_target_bar(fr)
             if bar["engaged"]:
                 name = read_target_name(fr, bar)
                 v = name_verdict(name, self.period)
@@ -2593,6 +2644,7 @@ class RockLoop:
         แตะดาบรัว BURST_TAPS ครั้งแล้วค่อยอ่านเลือด (ไม่ใช้นาฬิกา/ยามในลูปนี้ให้เร็ว) เหนื่อย = พักแล้วตีต่อ"""
         d, t0, last_hp, stale, nudges, lost = self.dev, time.time(), None, 0, 0, 0
         slot_done = False
+        unread = 0
         while time.time() - t0 < HIT_TIMEOUT:
             fr = self.frame(fast=True)
             if banner_present(fr):
@@ -2619,14 +2671,29 @@ class RockLoop:
                 nap(0.2)
                 continue
             lost = 0
-            if bar["hp"] <= 0.02 and (last_hp is None or last_hp > 0.25):
-                fr = self.frame(fast=True)                   # เลือดกระโดดจากเยอะเป็น 0 = อาจอ่านพลาด ดูซ้ำ
-                bar = read_target_bar(fr)
+            if bar["hp"] <= 0.02:
+                # เลือด 0: อาจอ่านพลาด (ภาพไหล/เลขดาเมจบัง) ดูซ้ำสูงสุด 3 ครั้งก่อนเชื่อ
+                for _ in range(3):
+                    nap(0.25)
+                    fr = self.frame(fast=True)
+                    bar = read_target_bar(fr)
+                    if not bar["engaged"] or bar["hp"] > 0.02:
+                        break
                 if not bar["engaged"]:
                     continue
             if bar["hp"] <= 0.02:
-                ui("⛏ เลือดหมดแล้ว")
-                return "empty"
+                if find_hand(fr) or (last_hp is not None and last_hp <= 0.25):
+                    ui("⛏ เลือดหมดแล้ว")
+                    return "empty"
+                unread += 1                                  # เลือดเหลือเยอะ (หรือยังไม่เคยอ่านได้) แต่อ่านได้ 0 = อ่านเลือดไม่ได้ ตีต่อ ไม่เหมาว่าหมด
+                log(f"[ตี] อ่านเลือดได้ 0 แต่ยังไม่เห็นรูปมือ/เลือดก่อนหน้า {0 if last_hp is None else last_hp * 100:.0f}% ({unread}/8)")
+                if unread >= 8:
+                    ui("⚠️ อ่านเลือดไม่ได้")
+                    return "lost"
+                ui("⛏ อ่านเลือดไม่ได้ → ตีต่อ")
+                d.burst(*fr.A("sword"), BURST_TAPS)
+                continue
+            unread = 0
             ui(f"⛏ ตีรัว เลือด {bar['hp'] * 100:.0f}%")
             if last_hp is not None and bar["hp"] >= last_hp - 0.01:
                 stale += 1
@@ -2910,6 +2977,8 @@ def cmd_test_input(args):
         else:
             log("❌ กล้องไม่หมุน ลอง: python rock_loop.py camera-cal   (ลองทุกวิธีให้อัตโนมัติ)")
         return
+    if args.what == "probe-touch":
+        return cmd_probe_touch(dev, a)
     if args.what == "walkturn":
         return walkturn_report(dev, a, args)
     if args.what == "joystick":
@@ -2938,6 +3007,45 @@ WALKTURN_EXPLAIN = """\
 """
 
 
+def probe_touch(dev):
+    """อ่าน getevent -lp หาอุปกรณ์สัมผัส (มี ABS_MT_POSITION_X) + ช่วงพิกัด + รองรับ multi-touch (ABS_MT_SLOT) -> dict หรือ None"""
+    out = dev.sh("getevent -lp", timeout=20) or ""
+    blocks = re.split(r"(?m)^add device \d+:\s*", out)
+    best = None
+    for blk in blocks:
+        if "ABS_MT_POSITION_X" not in blk:
+            continue
+        path = blk.splitlines()[0].strip()
+        mx = re.search(r"ABS_MT_POSITION_X\s*:.*?max\s+(\d+)", blk)
+        my = re.search(r"ABS_MT_POSITION_Y\s*:.*?max\s+(\d+)", blk)
+        sl = re.search(r"ABS_MT_SLOT\s*:.*?max\s+(\d+)", blk)
+        nm = re.search(r'name:\s*"([^"]*)"', blk)
+        cand = {"dev": path, "maxx": int(mx.group(1)) if mx else 0, "maxy": int(my.group(1)) if my else 0,
+                "slots": (int(sl.group(1)) + 1) if sl else 0, "name": nm.group(1) if nm else "?"}
+        if best is None or cand["slots"] > best["slots"]:
+            best = cand
+    return best
+
+
+def cmd_probe_touch(dev, a):
+    r = probe_touch(dev)
+    os.makedirs(DEBUG_DIR, exist_ok=True)
+    H, W = a.raw_shape[0], a.raw_shape[1]
+    lines = [f"จอ: {W}x{H}"]
+    if r:
+        lines += [f"อุปกรณ์สัมผัส: {r['dev']} ({r['name']})", f"ช่วงพิกัดสัมผัส: x 0..{r['maxx']}  y 0..{r['maxy']}",
+                  f"ช่องนิ้ว (multi-touch slots): {r['slots']}  ({'รองรับหลายนิ้ว' if r['slots'] >= 2 else 'ไม่รองรับหลายนิ้ว'})",
+                  f"สเกลเทียบจอ: x {r['maxx'] / max(1, W - 1):.3f}  y {r['maxy'] / max(1, H - 1):.3f}  (1.000 = พิกัดเท่าจอ)",
+                  f"ตั้งค่า TOUCH_EVENT_DEVICE ปัจจุบัน: {TOUCH_EVENT_DEVICE}"]
+    else:
+        lines.append("ไม่พบอุปกรณ์สัมผัสจาก getevent -lp (ต้องใช้รูท / บางเครื่องไม่เปิดให้อ่าน)")
+    with open(os.path.join(DEBUG_DIR, "touch_probe.txt"), "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    for l in lines:
+        ui(l)
+    return r
+
+
 def walkturn_report(dev, a, args):
     """ทดสอบเดินตรงค้างพร้อมหมุนกล้องซ้ายสมูท จับภาพต่อเนื่อง เขียนรายงานไว้ใน debug/walkturn.txt"""
     cam = Camera(dev)
@@ -2949,7 +3057,23 @@ def walkturn_report(dev, a, args):
     names = [args.period]
     log(f"walkturn: เดินตรง {args.walk_ms}ms + หมุนกล้องให้ฉากขยับ {args.turn_shift:+d}px ใน {args.turn_ms}ms (ลากนิ้ว {drag_px:+.0f}px, อัตรา {ratio:+.2f})")
     rec, prev, t0 = [], scene_gray(a), time.time()
-    th = threading.Thread(target=lambda: dev.walk_and_turn(args.walk_ms, drag_px, args.turn_ms), daemon=True)
+    mode = getattr(args, "mode", "interleave")
+    if mode == "multitouch":
+        rng = probe_touch(dev)
+        if not rng or rng["slots"] < 2 or not rng["maxx"]:
+            ui("⚠️ เครื่องนี้ใช้หลายนิ้วด้วย sendevent ไม่ได้ (ดู test-input probe-touch) → ใช้โหมด interleave แทน")
+            mode, rng = "interleave", None
+        else:
+            ui(f"👆👆 multitouch ผ่าน {rng['dev']} ช่วง {rng['maxx']}x{rng['maxy']}")
+    else:
+        rng = None
+    if mode == "parallel":
+        fn = lambda: dev.walk_and_turn(args.walk_ms, drag_px, args.turn_ms)
+    elif mode == "multitouch":
+        fn = lambda: dev.walk_and_turn_mt(args.walk_ms, drag_px, args.turn_ms, rng)
+    else:
+        fn = lambda: dev.walk_and_turn_interleave(args.walk_ms, drag_px, args.turn_ms)
+    th = threading.Thread(target=fn, daemon=True)
     th.start()
     last_t = 0.0
     keep = []
@@ -2989,7 +3113,7 @@ def walkturn_report(dev, a, args):
     smooth = (float(np.std(rates)) / max(1.0, abs(float(np.mean(rates))))) if len(rates) >= 3 else float("nan")
     sum_dx = sum(r[1] for r in rec[1:])
     near_list = [r[5] for r in rec if r[5] is not None]
-    lines = [WALKTURN_EXPLAIN, f"ตั้งค่า: walk={args.walk_ms}ms turn={args.turn_ms}ms turn_shift={args.turn_shift:+d}px ลากนิ้ว={drag_px:+.0f}px อัตรากล้อง={ratio:+.2f} แกน={cam.axis}", "",
+    lines = [WALKTURN_EXPLAIN, f"โหมด: {mode}  (interleave=เดินสลับลากกล้องชิ้นเล็ก, parallel=input swipe สองคำสั่งขนานกัน, multitouch=sendevent สองนิ้วจริง)", f"ตั้งค่า: walk={args.walk_ms}ms turn={args.turn_ms}ms turn_shift={args.turn_shift:+d}px ลากนิ้ว={drag_px:+.0f}px อัตรากล้อง={ratio:+.2f} แกน={cam.axis}", "",
              "   t(s)    dx     dy   rate(px/s) rocks  near   off"]
     for r in rec:
         lines.append(f"  {r[0]:5.2f} {r[1]:+6.1f} {r[2]:+6.1f} {r[3]:+9.1f} {r[4]:5d} " + (f"{r[5]:5.0f} {r[6]:+5.0f}" if r[5] is not None else "    -     -"))
@@ -3086,12 +3210,13 @@ def main():
     c.add_argument("--landscape", action="store_true")
     c.add_argument("--dry", action="store_true")
     t = sub.add_parser("test-input")
-    t.add_argument("what", choices=["joystick", "hold", "camera", "walkturn"])
+    t.add_argument("what", choices=["joystick", "hold", "camera", "walkturn", "probe-touch"])
     t.add_argument("--backend", choices=["input", "sendevent"], default="input")
     t.add_argument("--walk-ms", type=int, default=4000, help="walkturn: เดินตรงค้างกี่ ms")
     t.add_argument("--turn-ms", type=int, default=3000, help="walkturn: ลากหมุนกล้องช้าๆ นานกี่ ms")
     t.add_argument("--turn-shift", type=int, default=500, help="walkturn: ให้ฉากขยับกี่ px (บวก = หมุนซ้าย, ลบ = หมุนขวา)")
     t.add_argument("--period", default="day", help="walkturn: ช่วงเวลาที่ใช้หาหิน (day/dawn/night)")
+    t.add_argument("--mode", choices=["interleave", "parallel", "multitouch"], default="interleave", help="walkturn: วิธีเดินไปหมุนไป")
     t.add_argument("--ms", type=int, default=380, help="ลากนานกี่ ms (กล้อง)")
     t.add_argument("--dry", action="store_true")
     cc = sub.add_parser("camera-cal")
