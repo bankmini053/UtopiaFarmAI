@@ -502,6 +502,20 @@ class Device:
         self._swipe((cx + ux * r * 0.45, cy + uy * r * 0.45), (cx + ux * r * 0.85, cy + uy * r * 0.85),
                     ms, TOUCH_BACKEND["joystick"])
 
+    def walk_and_turn(self, walk_ms, turn_px, turn_ms):
+        """เดินตรงค้าง (จอยดันขึ้น) พร้อมกับลากหมุนกล้อง 1 ครั้งยาวช้าๆ (สองนิ้วพร้อมกัน ผ่าน input swipe สองคำสั่งขนานกัน)
+        turn_px = ระยะลากนิ้วบนจอ (บวก = ลากไปทางขวาของจอแนวนอน) ใช้ได้เฉพาะวิธี input (ไม่ใช่ sendevent)"""
+        cx, cy = self.last.A("joy_center")
+        r = ANCHORS["joy_radius"] * self.last.sy
+        jx1, jy1 = self.last.to_touch(cx, cy - r * 0.45)
+        jx2, jy2 = self.last.to_touch(cx, cy - r * 0.85)
+        sx, sy = self.last.A("camera_start")
+        c1 = self.last.to_touch(sx, sy)
+        c2 = self.last.to_touch(sx + turn_px, sy)
+        cmd = (f"input swipe {jx1} {jy1} {jx2} {jy2} {int(walk_ms)} & "
+               f"input swipe {c1[0]} {c1[1]} {c2[0]} {c2[1]} {int(turn_ms)}; wait")
+        self.sh(cmd, timeout=max(walk_ms, turn_ms) / 1000 + 12)
+
     def camera_available(self):
         return TOUCH_BACKEND["camera"] != "none"
 
@@ -2383,8 +2397,19 @@ class RockLoop:
                 lost += 1
                 save_live(draw_track(fr, rocks, None, 0, False, 0, lost=True))
                 ui(f"🔴 เสียเป้า ({lost}/3)")
-                if last_seg is not None and (last_seg <= 1.8 * ATTACK_TRY_DIST * fr.sy or (last_t is not None and last_t <= 0.7)) and last_inlane:
+                if last_seg is not None and ATTACK_TRY_DIST > 0 and last_seg <= 1.8 * ATTACK_TRY_DIST * fr.sy and last_inlane:
                     ui("📍 หินหายตอนชิดตัว (ตัวละครบังหิน) → ลองกดตี")
+                    return self._arrived(fr)
+                if last_inlane and last_t is not None and last_t <= 1.3 and float(fr.img.mean()) > 15:   # จอดำ = ภาพผิดปกติ ไม่ใช่ตัวละครบัง
+                    # หินอยู่หน้าตัวละครแต่ถูกตัวละครบัง/หายตอนใกล้: ยังไม่ถึงระดับชิดเท้า -> เดินตรงเข้าตามระยะที่วัดไว้ก่อนหายแล้วค่อยกดตี
+                    span_l = max(1.0, feet[1] - fr.A("char_head")[1])
+                    if last_t > ARRIVE_T:
+                        ms_l = int(min(1200, max(250, (last_t - REACH_LEVELS[0]) * span_l * WALK_MS_PER_PX * 0.8)))
+                        ui(f"📍 หินถูกตัวละครบัง ยังไม่ชิดเท้า → เดินตรงเข้าอีก {ms_l}ms แล้วกดตี")
+                        log(f"[เดิน] หายตอน t={last_t:.2f} เดินตรง {ms_l}ms")
+                        d.joystick(0, -1, ms_l)
+                    else:
+                        ui("📍 หินหายตอนชิดเท้า → ลองกดตี")
                     return self._arrived(fr)
                 if last_dist is not None and last_dist <= LOST_NEAR_DIST * fr.sy and self.near_pixels(fr) >= LOST_NEAR_PIX:
                     ui("📍 ชิดหินแล้ว (หินบังกล้อง)")
@@ -2412,7 +2437,7 @@ class RockLoop:
             last_inlane = inlane
             if self.cam.ok and tt > 0.6 and abs(off) > LANE_IN * fr.sx:      # ยังไกล: ต้องหันให้ตรงกลางจริงก่อนเดินตรง ไม่เดินเฉียง
                 inlane = False
-            if inlane and (tt <= ARRIVE_T or seg <= ATTACK_TRY_DIST * fr.sy):        # ชิดตัว + อยู่หน้าตัวละคร (ในเส้น) ถึงกดตีได้
+            if inlane and (tt <= ARRIVE_T or (ATTACK_TRY_DIST > 0 and seg <= ATTACK_TRY_DIST * fr.sy)):        # ชิดตัว + อยู่หน้าตัวละคร (ในเส้น) ถึงกดตีได้
                 save_live(draw_track(fr, rocks, tgt, off, True, dist))
                 ui("📍 ชิดตัวแล้ว อยู่ในเส้น → ลองกดตี")
                 return tgt
@@ -2885,6 +2910,8 @@ def cmd_test_input(args):
         else:
             log("❌ กล้องไม่หมุน ลอง: python rock_loop.py camera-cal   (ลองทุกวิธีให้อัตโนมัติ)")
         return
+    if args.what == "walkturn":
+        return walkturn_report(dev, a, args)
     if args.what == "joystick":
         dev.joystick(0, -1, 1500)
     else:
@@ -2894,6 +2921,88 @@ def cmd_test_input(args):
     cv2.imwrite(os.path.join(DEBUG_DIR, f"{args.what}_before.png"), a.img)
     cv2.imwrite(os.path.join(DEBUG_DIR, f"{args.what}_after.png"), b.img)
     log(f"ภาพต่างกัน {frame_diff(a.img, b.img):.1f} (เกิน ~6 = ฉากขยับจริง) เซฟภาพก่อน-หลังใน debug/")
+
+
+WALKTURN_EXPLAIN = """\
+=== walkturn: เดินตรงค้าง + หมุนกล้องซ้ายช้าๆ พร้อมกัน (ไฟล์นี้เขียนไว้ให้ Claude อ่าน) ===
+ทำอะไร: ดันจอยขึ้น (เดินตรง) ค้างตลอด และลากนิ้วอีกข้างบนจอกล้อง 1 ครั้งยาวช้าๆ ให้กล้องหมุนซ้าย
+         สองคำสั่ง `input swipe` รันขนานกันในเชลล์เดียว (ตัวแรกพื้นหลัง & ตัวที่สองหน้าบ้าน แล้ว wait)
+ระหว่างนั้นบอทจับภาพต่อเนื่อง (ไม่รอให้หมุนจบ) แล้ววัดทุกเฟรม:
+  t      = วินาทีนับจากเริ่ม
+  dx     = ฉากขยับแนวนอนเทียบเฟรมก่อน (px อ้างอิง; บวก = ฉากเลื่อนขวา = กล้องหันซ้าย)
+  dy     = ฉากขยับแนวตั้ง (เดินไปข้างหน้าทำให้ฉากเลื่อนลง ค่านี้บอกว่าเดินจริงไหม)
+  rate   = dx / เวลาจากเฟรมก่อน (px/วินาที) ถ้าหมุนสมูทค่านี้ต้องนิ่งๆ ไม่กระชาก
+  rocks  = จำนวนหินที่เห็น, near = ระยะหินที่ใกล้สุดถึงเท้าตัวละคร (px), off = หินนั้นเยื้องซ้าย(-)/ขวา(+) จากกลางตัว
+ดูอะไร: (1) total_dx รวมตรงกับที่ตั้ง (--turn-shift) ไหม (2) rate นิ่งไหม (3) เดินจริงไหม (near ลดลง/dy ไหล)
+         (4) กล้องหมุนระหว่างที่นิ้วเดินค้างได้ไหม หรือจอยหลุด/กล้องค้างเมื่อใช้สองนิ้ว
+"""
+
+
+def walkturn_report(dev, a, args):
+    """ทดสอบเดินตรงค้างพร้อมหมุนกล้องซ้ายสมูท จับภาพต่อเนื่อง เขียนรายงานไว้ใน debug/walkturn.txt"""
+    cam = Camera(dev)
+    cam.load()
+    TOUCH_BACKEND["camera"] = "input"
+    ratio = cam.ratio or -1.6
+    drag_px = args.turn_shift / ratio
+    profiles = load_profiles()
+    names = [args.period]
+    log(f"walkturn: เดินตรง {args.walk_ms}ms + หมุนกล้องให้ฉากขยับ {args.turn_shift:+d}px ใน {args.turn_ms}ms (ลากนิ้ว {drag_px:+.0f}px, อัตรา {ratio:+.2f})")
+    rec, prev, t0 = [], scene_gray(a), time.time()
+    th = threading.Thread(target=lambda: dev.walk_and_turn(args.walk_ms, drag_px, args.turn_ms), daemon=True)
+    th.start()
+    last_t = 0.0
+    keep = []
+    while True:
+        alive = th.is_alive()
+        fr = dev.grab()
+        if fr is None:
+            break
+        t = time.time() - t0
+        g = scene_gray(fr)
+        dx, dy, _ = scene_shift(prev, g)
+        prev = g
+        rr, _ = find_rocks(fr, names, profiles)
+        feet = fr.A("char_feet")
+        near, off = None, None
+        if rr:
+            n0 = min(rr, key=lambda r: math.hypot(r["base"][0] - feet[0], r["base"][1] - feet[1]))
+            near = math.hypot(n0["base"][0] - feet[0], n0["base"][1] - feet[1])
+            off = n0["bbox"][0] + n0["bbox"][2] / 2.0 - feet[0]
+        rate = dx / max(0.05, t - last_t)
+        rec.append((t, dx, dy, rate, len(rr), near, off))
+        last_t = t
+        keep.append(fr.img)
+        if not alive:
+            break
+        if stop_requested():
+            break
+    th.join(timeout=2)
+    b = dev.grab()
+    total = scene_shift(scene_gray(a), scene_gray(b))[0] if b is not None else float("nan")
+    os.makedirs(DEBUG_DIR, exist_ok=True)
+    for i in sorted({0, len(keep) // 2, len(keep) - 1}):
+        if 0 <= i < len(keep):
+            cv2.imwrite(os.path.join(DEBUG_DIR, f"walkturn_{i}.jpg"), keep[i])
+    moving = [r for r in rec[1:] if abs(r[1]) > 1.0]
+    rates = [r[3] for r in moving]
+    smooth = (float(np.std(rates)) / max(1.0, abs(float(np.mean(rates))))) if len(rates) >= 3 else float("nan")
+    sum_dx = sum(r[1] for r in rec[1:])
+    near_list = [r[5] for r in rec if r[5] is not None]
+    lines = [WALKTURN_EXPLAIN, f"ตั้งค่า: walk={args.walk_ms}ms turn={args.turn_ms}ms turn_shift={args.turn_shift:+d}px ลากนิ้ว={drag_px:+.0f}px อัตรากล้อง={ratio:+.2f} แกน={cam.axis}", "",
+             "   t(s)    dx     dy   rate(px/s) rocks  near   off"]
+    for r in rec:
+        lines.append(f"  {r[0]:5.2f} {r[1]:+6.1f} {r[2]:+6.1f} {r[3]:+9.1f} {r[4]:5d} " + (f"{r[5]:5.0f} {r[6]:+5.0f}" if r[5] is not None else "    -     -"))
+    lines += ["", f"เฟรมทั้งหมด {len(rec)} | ฉากขยับรวม (ต้นถึงปลาย) {total:+.0f}px | รวมทีละเฟรม {sum_dx:+.0f}px | เป้า {args.turn_shift:+d}px",
+              f"ความสมูท (std/mean ของ rate, ยิ่งน้อยยิ่งสมูท): {smooth:.2f}",
+              f"ระยะหินใกล้สุด: เริ่ม {near_list[0]:.0f} → จบ {near_list[-1]:.0f}" if len(near_list) >= 2 else "ระยะหิน: เห็นไม่พอเทียบ"]
+    path = os.path.join(DEBUG_DIR, "walkturn.txt")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    ui(f"🎥 หมุนรวม {total:+.0f}px (เป้า {args.turn_shift:+d}) | สมูท {smooth:.2f} | เฟรม {len(rec)}")
+    if len(near_list) >= 2:
+        ui(f"🚶 หินใกล้สุด {near_list[0]:.0f}→{near_list[-1]:.0f}px")
+    ui(f"📄 รายงานสำหรับให้ Claude อ่าน: {path}")
 
 
 def cmd_camera_cal(args):
@@ -2977,8 +3086,12 @@ def main():
     c.add_argument("--landscape", action="store_true")
     c.add_argument("--dry", action="store_true")
     t = sub.add_parser("test-input")
-    t.add_argument("what", choices=["joystick", "hold", "camera"])
+    t.add_argument("what", choices=["joystick", "hold", "camera", "walkturn"])
     t.add_argument("--backend", choices=["input", "sendevent"], default="input")
+    t.add_argument("--walk-ms", type=int, default=4000, help="walkturn: เดินตรงค้างกี่ ms")
+    t.add_argument("--turn-ms", type=int, default=3000, help="walkturn: ลากหมุนกล้องช้าๆ นานกี่ ms")
+    t.add_argument("--turn-shift", type=int, default=500, help="walkturn: ให้ฉากขยับกี่ px (บวก = หมุนซ้าย, ลบ = หมุนขวา)")
+    t.add_argument("--period", default="day", help="walkturn: ช่วงเวลาที่ใช้หาหิน (day/dawn/night)")
     t.add_argument("--ms", type=int, default=380, help="ลากนานกี่ ms (กล้อง)")
     t.add_argument("--dry", action="store_true")
     cc = sub.add_parser("camera-cal")
