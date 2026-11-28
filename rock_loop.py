@@ -1680,24 +1680,36 @@ class Camera:
         else:
             self.dev.camera_drag(0, d, ms or CAM_DRAG_MS)
 
-    def settle(self, tries=6):
-        """รอให้ฉากนิ่ง (กล้องมีแรงเฉื่อย ลากเสร็จแล้วยังไหลต่ออีกนิด) -> ภาพฉากล่าสุด"""
+    def settle(self, tries=14, base=None):
+        """รอให้ฉากนิ่ง (เกม RPG มีดีเลย์: สั่งแล้วภาพเพิ่งเริ่มขยับช้า + กล้องมีแรงเฉื่อย)
+        base = ภาพก่อนลาก: ถ้าให้มา จะรอจนฉากเริ่มขยับก่อน (สูงสุด ~2.5วิ) แล้วค่อยรอให้นิ่งติดกัน 2 รอบ
+        -> ภาพฉากตอนนิ่ง"""
         prev = scene_gray(self._snap())
-        for _ in range(tries):
-            nap(0.2)
+        moved = base is None
+        calm = 0
+        for i in range(tries):
+            nap(0.25)
             cur = scene_gray(self._snap())
             dx, dy, _ = scene_shift(prev, cur)
+            if not moved:
+                bx, by, _ = scene_shift(base, cur)
+                if abs(bx) >= 3 or abs(by) >= 3:
+                    moved = True
             prev = cur
-            if abs(dx) < 1.5 and abs(dy) < 1.5:
-                break
+            if moved and abs(dx) < 1.5 and abs(dy) < 1.5:
+                calm += 1
+                if calm >= 2:
+                    break
+            else:
+                calm = 0
         return prev
 
     def drag(self, d, axis=None, ms=None):
-        """ลากกล้อง d px ตามแกน -> (ฉากขยับแนวนอน px, แนวตั้ง px) วัดหลังฉากนิ่งแล้ว"""
+        """ลากกล้อง d px ตามแกน -> (ฉากขยับแนวนอน px, แนวตั้ง px) วัดหลังฉากนิ่งแล้ว (รอดีเลย์ของเกมด้วย)"""
         a = scene_gray(self._snap())
         self._drag_axis(d, axis or self.axis, ms)
-        nap(0.15)
-        dx, dy, _ = scene_shift(a, self.settle())
+        nap(0.3)
+        dx, dy, _ = scene_shift(a, self.settle(base=a))
         return dx, dy
 
     def try_calibrate(self, verbose=True):
