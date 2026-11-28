@@ -119,7 +119,7 @@ HOLD_MS = 1200                # กดค้างดาบครั้งละ
 HIT_TIMEOUT = 150             # ตีหินก้อนเดียวไม่เกินกี่วินาที
 HP_NO_DROP_RETRY = 2          # เลือดไม่ลดกี่รอบติดกัน -> ขยับเข้าไปอีกนิดแล้วกดใหม่
 TIRED_REST_SEC = 12           # รอสแตมิน่าฟื้น
-STEP_MS_MIN, STEP_MS_MAX = 350, 1500
+STEP_MS_MIN, STEP_MS_MAX = 350, 3000
 NEAR_TRUST_DIST = 170          # ใช้ 'สีหินรอบตัวเยอะ = ชิดแล้ว' ได้ก็ต่อเมื่อหินที่เห็นอยู่ไม่เกินระยะนี้ (กันนับพื้น/ตัวละครผิด)
 WALK_MS_PER_PX = 18            # เดินเข้าหาหินตอนตีไม่โดน: ms ต่อ px ที่ยังขาด (ตัวละครเดินช้า ~55px/วิ)
 NEAR_DIST = 105               # ระยะ (px อ้างอิง) เท้า->ฐานหิน ที่ลองตีได้
@@ -156,6 +156,7 @@ REPAIR_WAIT = 0.9             # รอหน้าต่างซ่อมขึ
 LOCK_RADIUS = 200             # ล็อกเป้า: หินก้อนเดิมต้องอยู่ห่างจากตำแหน่งที่ติดตามไว้ไม่เกินนี้ (px อ้างอิง) ไม่งั้นนับว่าเสียเป้า ไม่สลับไปก้อนอื่น
 ALIGN_IN = 0.6                # หมุนกล้องจนหินห่างกลางจอไม่เกิน (CAM_CENTER_BAND x ค่านี้)
 ALIGN_OUT = 1.3               # หินเยื้องเกิน (CAM_CENTER_BAND x ค่านี้) ถึงจะหมุนกล้องใหม่ (กันหมุนส่ายซ้ายขวา)
+SIDE_TRY_MAX = 3               # ระหว่างเดินเข้าหาหิน ลองกดตีหินข้างตัวได้กี่ครั้งต่อหนึ่งเป้า
 SIDE_TRY_DIST = 90             # ระหว่างเดิน ถ้าเห็นหินก้อนอื่นชิดข้างตัวใกล้ขนาดนี้ ลองกดตีก้อนนั้นเลย
 LANE_HALF = 66                # 'เส้นแดง' ทางตรงหน้าตัวละคร: หินต้องอยู่ในช่วงกลางจอ ±นี้ (px อ้างอิง) ถึงจะเดินตรง/ตีได้
 LANE_IN = 45                  # หมุนกล้องจนหินเข้ามาอยู่ห่างกลางจอไม่เกินนี้ (ในเส้นสบายๆ)
@@ -165,9 +166,10 @@ ALIGN_GAIN = 1.0             # หมุนทีละ 85% ของที่�
 VIZ = True                    # เซฟภาพ debug/live.jpg ขีดเส้นแดง/เขียวแสดงเป้าที่ล็อก (ปิดด้วย run --no-viz)
 NAME_TILT = True              # อ่านชื่อไม่ได้ -> ก้มกล้องลง 1 ระยะแล้วอ่านใหม่ แล้วเงยกลับที่เดิม
 NAME_TILT_PX = 140            # ระยะลากก้มกล้อง (px) ต่อ 1 ระยะ
-BAR_LOST_RETRY = 4            # แถบเป้าหายตอนเลือดยังเหลือเยอะ: ตีต่ออีกกี่ครั้งก่อนสรุปว่าหลุดเป้า
+BAR_LOST_RETRY = 3            # แถบเป้าหายตอนเลือดยังเหลือเยอะ: ตีต่ออีกกี่ครั้งก่อนสรุปว่าหลุดเป้า
 LOST_NEAR_PIX = 3500          # หินหายตอนเข้าใกล้: ต้องมีสีหินรอบตัวอย่างน้อยเท่านี้ถึงนับว่า 'หินบังกล้อง' (ไม่งั้น = เห็นผิด)
 HIT_BAR_WAIT = 2.5            # ตีแล้วรอแถบเลือดขึ้นได้นานสุดกี่วินาที (เกม RPG/เน็ตช้า มีดีเลย์)
+FAST_GRAB = True               # จับภาพแบบดิบ (เร็วกว่า PNG) ถ้าใช้ไม่ได้จะกลับไป PNG เอง
 BURST_TAPS = 3                # ตีรัว: แตะดาบกี่ครั้งต่อรอบก่อนอ่านเลือด (ขวานไม้ -6 ต่อครั้ง)
 BURST_GAP = 0.30              # เว้นระหว่างแตะ (วินาที)
 BURST_PRESS_MS = 140          # แตะแต่ละครั้งกดค้างกี่ ms
@@ -407,6 +409,21 @@ class Frame:
         return int(round(xl)), int(round(yl))
 
 
+def parse_raw_screencap(raw):
+    """ผลลัพธ์ `screencap` ดิบ = หัว 12 หรือ 16 ไบต์ (กว้าง สูง รูปแบบ [สี]) + RGBA -> ภาพ BGR / None"""
+    if not raw or len(raw) < 64:
+        return None
+    w, h = (int(v) for v in np.frombuffer(raw[:8], dtype="<u4"))
+    if not (100 <= w <= 8000 and 100 <= h <= 8000):
+        return None
+    need = w * h * 4
+    head = len(raw) - need
+    if head not in (12, 16):
+        return None
+    rgba = np.frombuffer(raw, dtype=np.uint8, count=need, offset=head).reshape(h, w, 4)
+    return cv2.cvtColor(rgba, cv2.COLOR_RGBA2BGR)
+
+
 def make_frame(raw):
     h, w = raw.shape[:2]
     rotated = (h > w) if SCREEN_ROTATED == "auto" else bool(SCREEN_ROTATED)
@@ -451,10 +468,25 @@ class Device:
         out = self.sh("id")
         return "uid=0" in out, out.strip()
 
+    def _grab_raw(self):
+        """screencap ดิบ (ไม่บีบ PNG บนเครื่อง เร็วกว่า) -> ภาพ BGR หรือ None ถ้าเครื่องนี้ไม่รองรับ"""
+        raw = self.sh("screencap", binary=True)
+        return parse_raw_screencap(raw)
+
     def grab(self):
-        raw = self.sh("screencap -p", binary=True)
-        arr = np.frombuffer(raw, dtype=np.uint8)
-        img = cv2.imdecode(arr, cv2.IMREAD_COLOR) if arr.size else None
+        img = None
+        if FAST_GRAB and not getattr(self, "_raw_bad", False):
+            try:
+                img = self._grab_raw()
+            except subprocess.TimeoutExpired:
+                raise
+            if img is None:
+                self._raw_bad = True                  # ครั้งแรกอ่านไม่ได้ = กลับไปใช้ PNG ตลอด
+                log("[จับภาพ] screencap ดิบใช้ไม่ได้ -> ใช้ PNG")
+        if img is None:
+            raw = self.sh("screencap -p", binary=True)
+            arr = np.frombuffer(raw, dtype=np.uint8)
+            img = cv2.imdecode(arr, cv2.IMREAD_COLOR) if arr.size else None
         if img is not None:
             self.last = make_frame(img)
         return self.last
@@ -660,6 +692,11 @@ def rock_mask(img, names, profiles):
         m = hm & (S >= p["s"][0]) & (S <= p["s"][1]) & (V >= p["v"][0]) & (V <= p["v"][1])
         out |= m.astype(np.uint8) * 255
     return out
+
+
+def rock_rank(r):
+    """คะแนนเลือกหินล็อก (ต่ำ=ดี): หินใหญ่ในภาพ = อยู่ใกล้ ให้ดีกว่าก้อนเล็กที่อยู่ไกลแม้ระยะพิกเซลใกล้เคียงกัน"""
+    return float(r["dist"]) / (0.6 + math.sqrt(max(1.0, float(r.get("area", 1)))) / 150.0)
 
 
 def find_rocks(fr, names, profiles):
@@ -1283,7 +1320,12 @@ def banner_present(fr):
             inside, above, below = v[top + 3:bot - 3].mean(), v[top - k:top - 1].mean(), v[bot + 1:bot + k].mean()
             if inside < 0.68 * above and inside < 0.68 * below and above > 40 and below > 40 \
                     and v[top + 3:bot - 3].std() < 0.55 * inside + 12:
-                return True
+                # แถบจริงมีตัวอักษร/ไอคอน "!" สีขาวอยู่กลางแถบ หินสีเข้มที่บังกลางจอไม่มี -> กันเข้าใจผิดว่าเหนื่อย
+                x0w, x1w = int(w * 0.28), int(w * 0.72)
+                reg = cv2.cvtColor(fr.img[y0 + top + 3:y0 + bot - 3, x0w:x1w], cv2.COLOR_BGR2HSV)
+                white = int(((reg[..., 1] < 60) & (reg[..., 2] > 200)).sum())
+                if white >= 80 * fr.sx * fr.sy:
+                    return True
     return False
 
 
@@ -2204,7 +2246,7 @@ class RockLoop:
     def _rocks_now(self):
         fr = self.frame()
         rocks, _ = find_rocks(fr, self.names, self.profiles)
-        return [r for r in rocks if not self.blacklisted(r)]
+        return sorted((r for r in rocks if not self.blacklisted(r)), key=rock_rank)
 
     def scan360(self):
         """หมุนรอบตัวแบ่ง CAM_SCAN_SLICES ช่วง: เช็กภาพ -> หมุนซ้าย -> เช็กภาพ ... เจอหิน (ยืนยันซ้ำ 2 เฟรม) = คืนก้อนที่ใกล้สุด"""
@@ -2233,7 +2275,7 @@ class RockLoop:
         rocks = [r for r in rocks if not self.blacklisted(r) and math.hypot(r["base"][0] - feet[0], r["base"][1] - feet[1]) <= NEARBY_DIST * fr.sy]
         if not rocks:
             return None
-        rocks.sort(key=lambda r: math.hypot(r["base"][0] - feet[0], r["base"][1] - feet[1]))
+        rocks.sort(key=rock_rank)
         ui("🔒 เห็นหินใกล้ตัว → ล็อกก้อนนี้ก่อน")
         return rocks[0]
 
@@ -2293,6 +2335,24 @@ class RockLoop:
         x1, y1, x2, y2 = fr.box(NEAR_BOX)
         sub = cv2.morphologyEx(m[y1:y2, x1:x2], cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
         return float((sub > 0).sum()) / (fr.sx * fr.sy)
+
+    def probe_hit(self):
+        """กดตี 1 ครั้งแล้วรอแถบเป้า -> True ถ้าตีโดนแร่ (หรือชื่อยังไม่ชัด) / False ถ้าไม่ขึ้นแถบหรือไม่ใช่แร่"""
+        fr = self.frame(fast=True)
+        self.dev.hold(*fr.A("sword"), 1000)
+        nap(0.4)
+        t0 = time.time()
+        while True:
+            fr = self.frame(fast=True)
+            bar = read_target_bar(fr)
+            if bar["engaged"] or time.time() - t0 > min(HIT_BAR_WAIT, 1.6):
+                break
+            nap(0.3)
+        if not bar["engaged"]:
+            return False
+        v = name_verdict(read_target_name(fr, bar), self.period)
+        log(f"[ข้างตัว] ตีโดน -> {v}")
+        return v != "bad"
 
     def _arrived(self, fr):
         feet = fr.A("char_feet")
@@ -2437,6 +2497,7 @@ class RockLoop:
         last_dist = last_seg = None
         last_inlane, last_t = False, None
         walked_last, last_y = False, None
+        side_tries = 0
         for step in range(APPROACH_MAX_STEPS):
             fr = self.frame()
             feet = fr.A("char_feet")
@@ -2486,6 +2547,8 @@ class RockLoop:
             tt = (feet[1] - tgt["base"][1]) / span              # ฐานหินตามแนวตัวละคร 0=เท้า 1=หัว >1=เลยหัว
             last_t = tt
             ms = int(min(STEP_MS_MAX, max(STEP_MS_MIN, dist * (3.0 if dist > 200 * fr.sy else 1.6))))
+            if tt >= 1.6:                                        # ไกล: เดินก้าวยาว ~60% ของระยะที่เหลือ แล้วคำนวณใหม่ทุกก้าว
+                ms = int(min(STEP_MS_MAX, max(ms, (tt - 0.6) * span * WALK_MS_PER_PX * 0.6)))
             if tt < 1.6:                                         # ใกล้แล้ว เดินสั้นๆ ให้ชิดเท้าพอดี ไม่เลยหิน
                 ms = int(min(ms, max(250, (tt - REACH_LEVELS[0]) * span * WALK_MS_PER_PX)))
             cx = tgt["bbox"][0] + tgt["bbox"][2] / 2.0
@@ -2500,6 +2563,16 @@ class RockLoop:
                 save_live(draw_track(fr, rocks, tgt, off, True, dist))
                 ui("📍 ชิดตัวแล้ว อยู่ในเส้น → ลองกดตี")
                 return tgt
+            if inlane and self.cam.ok and side_tries < SIDE_TRY_MAX:     # เห็นหินก้อนอื่นชิดข้างตัว: ลองตี 1 ครั้ง ไม่มีชื่อแร่ก็เดินต่อ
+                nb = [r for r in rocks if r is not tgt and math.hypot(r["base"][0] - feet[0], r["base"][1] - feet[1]) <= SIDE_TRY_DIST * fr.sy]
+                if nb:
+                    side_tries += 1
+                    ui("🤏 เห็นหินข้างตัว → ลองกดตี 1 ครั้ง")
+                    if self.probe_hit():
+                        ui("📍 ข้างตัวเป็นแร่ → ตีต่อ")
+                        return self._arrived(self.frame(fast=True))
+                    ui("↪️ ไม่มีชื่อแร่ → เดินต่อ")
+                    continue
             if self.cam.ok:
                 log(f"[เดิน] ก้าว {step + 1}: หินอยู่ด้าน{side} (เยื้อง {off:+.0f}px) ห่าง {dist:.0f}px")
                 if not inlane:
@@ -2531,7 +2604,7 @@ class RockLoop:
             before = fr.img
             walked_last = abs(dx) < 1e-6 and dy < 0 or not self.cam.ok     # เดินตรงหน้า (หินต้องเลื่อนลงมาหาตัว)
             d.joystick(dx, dy, ms)
-            nap(0.15)
+            nap(0.05)
             fr2 = d.grab()
             moved = fr2 is not None and frame_diff(before, fr2.img) >= STUCK_FRAME_DIFF
             if last_dist is not None and dist > last_dist - max(2.5, 0.015 * dist) * fr.sy:    # หินไกล: ระยะในภาพลดช้าตามธรรมชาติ
@@ -2685,8 +2758,13 @@ class RockLoop:
                 if lost >= BAR_LOST_RETRY:
                     ui("⚠️ แถบเป้าหาย ทั้งที่เลือดยังเหลือ")
                     return "lost"
-                d.burst(*fr.A("sword"), 1)
-                nap(0.2)
+                d.burst(*fr.A("sword"), BURST_TAPS)                  # เลือดยังเหลือ: ตีต่อ แล้วรอแถบขึ้น (เกมหน่วง)
+                t_w = time.time()
+                while time.time() - t_w < HIT_BAR_WAIT:
+                    nap(0.35)
+                    fr = self.frame(fast=True)
+                    if read_target_bar(fr)["engaged"]:
+                        break
                 continue
             lost = 0
             if bar["hp"] <= 0.02:
