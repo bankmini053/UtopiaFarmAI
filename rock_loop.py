@@ -128,7 +128,7 @@ SEARCH_MAX_ROUNDS = 25
 AFTER_PICK_WAIT = 0.8         # รอหลังกด Pick All ก่อนทำอย่างอื่น
 COLLECT_DELAY = 0.0           # รอกี่วินาทีหลังเลือดหมดก่อนกดปุ่มมือครั้งแรก (ปรับด้วย run --collect-delay)
 PICK_WAIT = 0.4               # กดปุ่มมือแล้วรอกี่วินาทีก่อนเช็กว่าหน้าต่าง Pick All ขึ้นหรือยัง (run --pick-wait)
-PICK_TRIES = 8                # กดปุ่มมือ/หา Pick All ซ้ำกี่รอบ
+PICK_TRIES = 2                # กดปุ่มมือ/หา Pick All ซ้ำกี่รอบ
 CAM_SCAN_SLICES = 6           # มองหาหิน: หมุนรอบตัวแบ่งกี่ช่วง (6 = ช่วงละ 60°) ซ้าย -> เช็กภาพ -> ซ้าย -> เช็กภาพ
 CAM_SCAN_SHIFT = 850          # ฉากต้องเลื่อนกี่ px ต่อ 1 ช่วง (ประมาณ 60°) ปรับด้วย run --scan-shift
 SWEEP_STEPS = 5               # เดินติด: หมุนกล้องไปขวาทีละนิดกี่ก้าวเพื่อดูว่าชิดหินแล้วหรือยัง (แล้วหมุนกลับที่เดิม)
@@ -190,6 +190,9 @@ COUNTDOWN_SEC = 10
 # กล้อง: ลากนิ้วที่ camera_start ไปซ้าย/ขวา (จอแนวนอน) ระบบวัดเองว่าลาก 1px แล้วฉากขยับกี่px (มีเครื่องหมาย)
 CAM_DRAG_PX = 260             # ระยะลากต่อครั้งตอนกวาด
 CAM_DRAG_MS = 380
+PROBE_SPAN = 390              # ตีไม่โดน: หันกล้องยาวๆ ไปทางข้างกี่ px ของฉาก เพื่อวัดว่าหินจริงอยู่ตรงไหน แล้วหมุนกลับเส้นตรงเดิม
+PROBE_STEP = 130
+NEARBY_DIST = 380             # หลังตีสำเร็จ+เก็บ: หินที่ห่างตัวไม่เกินนี้ (px อ้างอิง) = ล็อกก้อนใกล้ตัวก่อน ไม่หมุนหาใหม่
 SMOOTH_DRAG_MS = 650          # หมุนเข้าเส้น: ลากช้าๆ ทีละนิด (ฉากขยับครั้งละไม่เกิน ALIGN_STEP_CAP) แล้วอ่านภาพทุกครั้ง
 CAM_SWEEP_STEPS = 14          # กวาดซ้ายกี่ครั้งต่อ 1 รอบการมองหา
 CAM_CENTER_BAND = 85          # หินอยู่ห่างกลางจอไม่เกินนี้ (px อ้างอิง) = 'อยู่กลาง' เดินตรงได้
@@ -1622,12 +1625,24 @@ class Camera:
         else:
             self.dev.camera_drag(0, d, ms or CAM_DRAG_MS)
 
+    def settle(self, tries=6):
+        """รอให้ฉากนิ่ง (กล้องมีแรงเฉื่อย ลากเสร็จแล้วยังไหลต่ออีกนิด) -> ภาพฉากล่าสุด"""
+        prev = scene_gray(self._snap())
+        for _ in range(tries):
+            nap(0.2)
+            cur = scene_gray(self._snap())
+            dx, dy, _ = scene_shift(prev, cur)
+            prev = cur
+            if abs(dx) < 1.5 and abs(dy) < 1.5:
+                break
+        return prev
+
     def drag(self, d, axis=None, ms=None):
-        """ลากกล้อง d px ตามแกน -> (ฉากขยับแนวนอน px, แนวตั้ง px)"""
+        """ลากกล้อง d px ตามแกน -> (ฉากขยับแนวนอน px, แนวตั้ง px) วัดหลังฉากนิ่งแล้ว"""
         a = scene_gray(self._snap())
         self._drag_axis(d, axis or self.axis, ms)
-        nap(0.35 if not ms else 0.25)
-        dx, dy, _ = scene_shift(a, scene_gray(self._snap()))
+        nap(0.15)
+        dx, dy, _ = scene_shift(a, self.settle())
         return dx, dy
 
     def try_calibrate(self, verbose=True):
@@ -1684,16 +1699,22 @@ class Camera:
             return False
 
     def verify(self):
-        """หมุนกล้องซ้าย-ขวาจริงเพื่อเช็กว่ายังหมุนได้ (ทุกครั้งที่เริ่ม) แล้วหมุนกลับที่เดิม -> True/False"""
-        rs = []
-        for d in (-110, 110):
-            dx, dy = self.drag(d)
-            ui(f"🎥 หมุนทดสอบ {'ซ้าย' if d < 0 else 'ขวา'} → ฉากขยับ {dx:+.0f}px")
-            if abs(dx) >= CAM_MIN_SHIFT and abs(dx) >= 1.5 * abs(dy):
-                rs.append(dx / d)
-        if len(rs) == 2 and rs[0] * rs[1] > 0:
-            self.ratio = float(np.median(rs))
-            return True
+        """หมุนกล้องซ้าย แล้วหมุนกลับขวา (วัดทุกครั้งหลังฉากนิ่ง) เช็กว่ายังหมุนได้ และกลับที่เดิมไหม -> True/False"""
+        for attempt in range(2):
+            start = scene_gray(self._snap())
+            rs = []
+            for d in (-110, 110):
+                dx, dy = self.drag(d)
+                ui(f"🎥 หมุนทดสอบ {'ซ้าย' if d < 0 else 'ขวา'} → ฉากขยับ {dx:+.0f}px")
+                if abs(dx) >= CAM_MIN_SHIFT and abs(dx) >= 1.5 * abs(dy):
+                    rs.append(dx / d)
+            rx, _, _ = scene_shift(start, self.settle())
+            log(f"[กล้อง] ไป-กลับแล้ว คลาดจากจุดเดิม {rx:+.0f}px (รอบ {attempt + 1})")
+            if len(rs) == 2 and rs[0] * rs[1] > 0:
+                self.ratio = float(np.median(rs))
+                return True
+            if attempt == 0:
+                ui("🎥 วัดไม่ชัด ลองหมุนทดสอบอีกรอบ")
         return False
 
     def ensure(self):
@@ -2136,6 +2157,50 @@ class RockLoop:
                 nap(0.3)
         return None
 
+    def nearby_target(self):
+        """หลังตี+เก็บเสร็จ: มีหินอยู่ใกล้ตัวไหม -> คืนก้อนที่ใกล้สุด (ล็อกแล้วหันตรงตามขั้นตอน) ไม่มี = None"""
+        fr = self.frame()
+        feet = fr.A("char_feet")
+        rocks, _ = find_rocks(fr, self.names, self.profiles)
+        rocks = [r for r in rocks if not self.blacklisted(r) and math.hypot(r["base"][0] - feet[0], r["base"][1] - feet[1]) <= NEARBY_DIST * fr.sy]
+        if not rocks:
+            return None
+        rocks.sort(key=lambda r: math.hypot(r["base"][0] - feet[0], r["base"][1] - feet[1]))
+        ui("🔒 เห็นหินใกล้ตัว → ล็อกก้อนนี้ก่อน")
+        return rocks[0]
+
+    def probe_pan(self, toward):
+        """ตีไม่โดน: หันกล้องยาวๆ ไปทางข้าง (toward=+1 ฉากเลื่อนขวา/-1 ซ้าย) วัดหินทุกก้อนระหว่างหัน
+        แล้วหมุนกลับเส้นตรงเดิม -> หินที่ใกล้ตัวที่สุด (ตำแหน่งหลังกลับมาแล้ว) หรือ None"""
+        seen, total = [], 0.0
+        ui("🎥 ตีไม่โดน → หันกล้องยาวๆ วัดหิน")
+        for _ in range(int(PROBE_SPAN // PROBE_STEP) + 1):
+            sh = self.cam.turn_by(toward * PROBE_STEP, ms=SMOOTH_DRAG_MS) or 0.0
+            total += sh
+            fr = self.frame()
+            feet = fr.A("char_feet")
+            rr, _ = find_rocks(fr, self.names, self.profiles)
+            for r in rr:
+                if not self.blacklisted(r):
+                    seen.append((math.hypot(r["base"][0] - feet[0], r["base"][1] - feet[1]), r["base"][0] - total, r["base"][1]))
+            if abs(sh) < 3:
+                break
+        for _ in range(8):                                       # หมุนกลับเส้นตรงเดิม
+            if abs(total) < 25:
+                break
+            sh = self.cam.turn_by(max(-PROBE_STEP * 1.5, min(PROBE_STEP * 1.5, -total)), ms=SMOOTH_DRAG_MS) or 0.0
+            total += sh
+        log(f"[วัด] หันไป {len(seen)} จุดหิน กลับมาคลาด {total:+.0f}px")
+        if not seen:
+            return None
+        seen.sort(key=lambda t: t[0])
+        dist, ex, ey = seen[0]
+        fr = self.frame()
+        rr, _ = find_rocks(fr, self.names, self.profiles)
+        cand = sorted((r for r in rr if not self.blacklisted(r) and math.hypot(r["base"][0] - ex, r["base"][1] - ey) < 2.0 * LOCK_RADIUS * fr.sx),
+                      key=lambda r: math.hypot(r["base"][0] - ex, r["base"][1] - ey))
+        return cand[0] if cand else None
+
     def find_target(self):
         """หมุนรอบตัว 360° (แบ่งเป็นช่วง) หาหิน เจอแล้วคืนก้อนที่ใกล้สุด ไม่เจอเดินสุ่มสั้นๆ แล้วหมุนหาใหม่"""
         for rnd in range(ROCKS_PER_VISIT):
@@ -2405,6 +2470,7 @@ class RockLoop:
         """ตีแล้วดูแถบชื่อ -> 'ore' (ตีสำเร็จ) | 'unknown' (ตีโดนแต่ชื่อไม่ชัด) | 'bad' (ไม่ใช่แร่) | 'miss'"""
         d = self.dev
         ref = rock
+        probed = False
         for t in range(ENGAGE_TRIES):
             fr = self.frame()
             d.hold(*fr.A("sword"), 1000)
@@ -2423,6 +2489,24 @@ class RockLoop:
             log(f"[ตี] ยังไม่โดนเป้า ({t + 1}/{ENGAGE_TRIES}) -> ขยับเข้าใกล้อีกนิด")
             rocks, _ = find_rocks(fr, self.names, self.profiles)
             rocks = [r for r in rocks if not self.blacklisted(r)]
+            if t == 2 and not probed and self.cam.ok:               # ตีไม่โดนมา 2 ครั้ง: หันกล้องยาวๆ วัดหิน แล้วกลับเส้นตรง
+                probed = True
+                side = 1.0
+                if ref is not None and not ref.get("near"):
+                    side = -1.0 if ref["bbox"][0] + ref["bbox"][2] / 2.0 > fr.A("char_feet")[0] else 1.0
+                cand = self.probe_pan(side)
+                if cand is not None:
+                    fr2 = self.frame()
+                    if rocks:
+                        d0 = math.hypot(rocks[0]["base"][0] - fr2.A("char_feet")[0], rocks[0]["base"][1] - fr2.A("char_feet")[1])
+                    else:
+                        d0 = 1e9
+                    dc = math.hypot(cand["base"][0] - fr2.A("char_feet")[0], cand["base"][1] - fr2.A("char_feet")[1])
+                    if dc < d0 * 0.9:                                 # เจอหินใกล้ตัวกว่าจริง -> ล็อกก้อนนั้น หันตรง แล้วตีใหม่
+                        ui("🔒 วัดแล้วมีหินใกล้กว่า → ล็อกแล้วหันตรง")
+                        self.turn_to_lane(fr2, cand)
+                        ref = cand
+                continue
             if rocks and ref is not None and not ref.get("near"):    # ติดตามก้อนที่ล็อกไว้ ไม่หันไปหาก้อนอื่น
                 rocks.sort(key=lambda r: math.hypot(r["base"][0] - ref["base"][0], r["base"][1] - ref["base"][1]))
                 ref = rocks[0]
@@ -2637,7 +2721,8 @@ class RockLoop:
         if pickaxe_state(self.frame(guard=False, fast=True)) == "broken":
             self.repair_pickaxe()
         for k in range(ROCK_TRIES_PER_ROUND):
-            rock = self.find_target()
+            rock = self.nearby_target() if (k == 0 and self.stats["ตีสำเร็จ"] > 0 and self.cam.ok) else None
+            rock = rock or self.find_target()
             if rock is None:
                 return False
             rock = self.approach(rock)
