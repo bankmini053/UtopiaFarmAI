@@ -145,9 +145,9 @@ SLOW_HOLD_MS = 450            # เลือดต่ำ: กดปุ่มด�
 SLOW_GAP = 0.45
 SLOT1_PRESS_MS = 450          # กดช่อง 1 ค้างกี่ ms (ช้าๆ แต่ไม่ช้ามาก)
 PEEK_EVERY = 4                # เดินตรงทุกกี่ก้าวหันกล้องส่องหินข้างๆ ว่าใกล้กว่าเป้าไหม
-PEEK_MAX = 4                  # ส่องไม่เกินกี่รอบต่อหินหนึ่งก้อน
+PEEK_MAX = 0                  # ส่องไม่เกินกี่รอบต่อหินหนึ่งก้อน
 PEEK_NEARER = 0.85            # หินข้างๆ ต้องใกล้กว่าเป้าอย่างน้อยเท่านี้ (ระยะ/ระยะเป้า) ถึงเปลี่ยนเป้า
-ALIGN_STEP_CAP = 260          # หมุนกล้องทีละไม่เกินกี่ px ของฉาก (หมุนทีละนิดไปเรื่อยๆ)
+ALIGN_STEP_CAP = 110          # หมุนกล้องทีละไม่เกินกี่ px ของฉาก (หมุนทีละนิดไปเรื่อยๆ)
 STALL_NEED = 2                # เดินแล้วภาพไม่ขยับติดกันกี่ครั้งถึงนับว่าติด (ของนิ่งไม่ขวางทางตรง)
 JUMP_UP = 0.30                # เลือดเป้าพุ่งขึ้นเกินนี้ = ก้อนเดิมแตกแล้ว ระบบล็อกก้อนใหม่เอง
 SINGLE_TAP_HP = 0.30          # เลือดเหลือน้อยกว่านี้ตีทีละครั้ง กันตีเลยไปโดนก้อนข้างๆ
@@ -159,7 +159,7 @@ SIDE_TRY_DIST = 90             # ระหว่างเดิน ถ้าเ�
 LANE_HALF = 66                # 'เส้นแดง' ทางตรงหน้าตัวละคร: หินต้องอยู่ในช่วงกลางจอ ±นี้ (px อ้างอิง) ถึงจะเดินตรง/ตีได้
 LANE_IN = 45                  # หมุนกล้องจนหินเข้ามาอยู่ห่างกลางจอไม่เกินนี้ (ในเส้นสบายๆ)
 STRIP_W = 129                 # แบ่งจอเป็น 7 ช่องแนวตั้ง กว้างช่องละ ~129px (ตัวละครอยู่ช่องกลาง ช่อง 4) ใช้บอกว่าหินอยู่ห่างกี่ช่อง
-ALIGN_MAX_TURNS = 8           # หมุนกล้องปรับเข้าเส้นไม่เกินกี่ครั้ง
+ALIGN_MAX_TURNS = 14          # หมุนกล้องปรับเข้าเส้นไม่เกินกี่ครั้ง
 ALIGN_GAIN = 1.0             # หมุนทีละ 85% ของที่เยื้อง กันหมุนเลยเป้า
 VIZ = True                    # เซฟภาพ debug/live.jpg ขีดเส้นแดง/เขียวแสดงเป้าที่ล็อก (ปิดด้วย run --no-viz)
 NAME_TILT = True              # อ่านชื่อไม่ได้ -> ก้มกล้องลง 1 ระยะแล้วอ่านใหม่ แล้วเงยกลับที่เดิม
@@ -190,6 +190,7 @@ COUNTDOWN_SEC = 10
 # กล้อง: ลากนิ้วที่ camera_start ไปซ้าย/ขวา (จอแนวนอน) ระบบวัดเองว่าลาก 1px แล้วฉากขยับกี่px (มีเครื่องหมาย)
 CAM_DRAG_PX = 260             # ระยะลากต่อครั้งตอนกวาด
 CAM_DRAG_MS = 380
+SMOOTH_DRAG_MS = 650          # หมุนเข้าเส้น: ลากช้าๆ ทีละนิด (ฉากขยับครั้งละไม่เกิน ALIGN_STEP_CAP) แล้วอ่านภาพทุกครั้ง
 CAM_SWEEP_STEPS = 14          # กวาดซ้ายกี่ครั้งต่อ 1 รอบการมองหา
 CAM_CENTER_BAND = 85          # หินอยู่ห่างกลางจอไม่เกินนี้ (px อ้างอิง) = 'อยู่กลาง' เดินตรงได้
 CAM_ALIGN_MAX = 4             # หมุนปรับเข้าหาหินไม่เกินกี่ครั้งต่อก้าว
@@ -1615,17 +1616,17 @@ class Camera:
             raise Stop("จับภาพหน้าจอไม่ได้ (เช็คสิทธิ์รูท / su)")
         return fr
 
-    def _drag_axis(self, d, axis):
+    def _drag_axis(self, d, axis, ms=None):
         if axis == "x":
-            self.dev.camera_drag(d, 0, CAM_DRAG_MS)
+            self.dev.camera_drag(d, 0, ms or CAM_DRAG_MS)
         else:
-            self.dev.camera_drag(0, d, CAM_DRAG_MS)
+            self.dev.camera_drag(0, d, ms or CAM_DRAG_MS)
 
-    def drag(self, d, axis=None):
+    def drag(self, d, axis=None, ms=None):
         """ลากกล้อง d px ตามแกน -> (ฉากขยับแนวนอน px, แนวตั้ง px)"""
         a = scene_gray(self._snap())
-        self._drag_axis(d, axis or self.axis)
-        nap(0.35)
+        self._drag_axis(d, axis or self.axis, ms)
+        nap(0.35 if not ms else 0.25)
         dx, dy, _ = scene_shift(a, scene_gray(self._snap()))
         return dx, dy
 
@@ -1751,14 +1752,14 @@ class Camera:
             total -= d
             nap(0.15)
 
-    def turn_by(self, shift_px):
+    def turn_by(self, shift_px, ms=None):
         """หมุนให้ฉากขยับ shift_px (บวก = กล้องหันซ้าย / ลบ = หันขวา) -> ฉากขยับจริงกี่ px"""
         shift_px = max(-CAM_MAX_SHIFT, min(CAM_MAX_SHIFT, shift_px))
         d = shift_px / self.ratio
         d = max(-CAM_DRAG_PX, min(CAM_DRAG_PX, d))
         if abs(d) < 12:
             d = math.copysign(12, d)
-        sh, _ = self.drag(d)
+        sh, _ = self.drag(d, ms=ms)
         return sh
 
 
@@ -2278,7 +2279,7 @@ class RockLoop:
             prev = off
             log(f"[หมุน] หินอยู่ห่าง {abs(off) / (STRIP_W * fr.sx):.1f} ช่อง ({'ซ้าย' if off < 0 else 'ขวา'})")
             cmd = max(-ALIGN_STEP_CAP, min(ALIGN_STEP_CAP, -off * gain))
-            sh = self.cam.turn_by(cmd) or 0.0
+            sh = self.cam.turn_by(cmd, ms=SMOOTH_DRAG_MS) or 0.0
             if abs(sh) < 4:                                      # วัดฉากขยับไม่ได้ (พื้นเรียบ) สมมติว่าขยับตามสั่ง
                 sh = cmd * 0.8
             exp = (tgt["base"][0] + sh, tgt["base"][1])
@@ -2302,7 +2303,6 @@ class RockLoop:
         blocked = no_prog = stalls = walks = peeks = 0
         last_dist = last_seg = None
         last_inlane, last_t = False, None
-        side_tries = 0
         for step in range(APPROACH_MAX_STEPS):
             fr = self.frame()
             feet = fr.A("char_feet")
@@ -2352,14 +2352,6 @@ class RockLoop:
                 save_live(draw_track(fr, rocks, tgt, off, True, dist))
                 ui("📍 ชิดตัวแล้ว อยู่ในเส้น → ลองกดตี")
                 return tgt
-            if side_tries < 2:                                   # หินข้างๆ ที่ชิดตัวอยู่แล้ว: ลองตีเลย (ตัวละครจะวิ่งเข้าหาเอง)
-                sn = [r for r in rocks if r is not tgt and seg_dist(fr, r["base"]) <= SIDE_TRY_DIST * fr.sy]
-                if sn:
-                    side_tries += 1
-                    sn.sort(key=lambda r: seg_dist(fr, r["base"]))
-                    save_live(draw_track(fr, rocks, sn[0], 0.0, True, 0.0))
-                    ui("📍 เห็นหินชิดข้างตัว → ลองกดตี")
-                    return sn[0]
             if self.cam.ok:
                 log(f"[เดิน] ก้าว {step + 1}: หินอยู่ด้าน{side} (เยื้อง {off:+.0f}px) ห่าง {dist:.0f}px")
                 if not inlane:
