@@ -2306,8 +2306,8 @@ class RockLoop:
         for step in range(APPROACH_MAX_STEPS):
             fr = self.frame()
             feet = fr.A("char_feet")
-            if step >= 1 and last_dist is not None and last_dist <= NEAR_TRUST_DIST * fr.sy and self.near_pixels(fr) >= NEAR_PIX:
-                ui("📍 ชิดหินแล้ว")
+            if step >= 1 and self.near_pixels(fr) >= NEAR_PIX and (no_prog >= 2 or stalls >= 1 or (last_dist is not None and last_dist <= NEAR_TRUST_DIST * fr.sy)):
+                ui("📍 ชิดหินแล้ว (หินบังตัว/เดินไม่ไป) → กดตี")      # ตัวละครชิดหินก้อนหน้า (อาจไม่ใช่ก้อนที่ล็อก) ก็ตีก้อนนั้นเลย
                 return self._arrived(fr)
             rocks, _ = find_rocks(fr, self.names, self.profiles)
             rocks = [r for r in rocks if not self.blacklisted(r)]
@@ -2324,10 +2324,9 @@ class RockLoop:
                 if last_dist is not None and last_dist <= LOST_NEAR_DIST * fr.sy and self.near_pixels(fr) >= LOST_NEAR_PIX:
                     ui("📍 ชิดหินแล้ว (หินบังกล้อง)")
                     return self._arrived(fr)
-                if lost >= 3:
-                    ui("⚠️ หินหลุดจอ")
-                    return None
-                d.joystick(0, -1, 400)
+                if lost >= 2:
+                    ui("⚠️ มองไม่เห็นหิน → หมุนมองหา 360°")
+                    return None                                  # mine_one -> find_target -> scan360 แล้วหันตรงตามขั้นตอนใหม่
                 continue
             lost, last = 0, tgt["base"]
             dx, dy = tgt["base"][0] - feet[0], tgt["base"][1] - feet[1]
@@ -2405,6 +2404,7 @@ class RockLoop:
     def hit_once(self, rock):
         """ตีแล้วดูแถบชื่อ -> 'ore' (ตีสำเร็จ) | 'unknown' (ตีโดนแต่ชื่อไม่ชัด) | 'bad' (ไม่ใช่แร่) | 'miss'"""
         d = self.dev
+        ref = rock
         for t in range(ENGAGE_TRIES):
             fr = self.frame()
             d.hold(*fr.A("sword"), 1000)
@@ -2423,9 +2423,12 @@ class RockLoop:
             log(f"[ตี] ยังไม่โดนเป้า ({t + 1}/{ENGAGE_TRIES}) -> ขยับเข้าใกล้อีกนิด")
             rocks, _ = find_rocks(fr, self.names, self.profiles)
             rocks = [r for r in rocks if not self.blacklisted(r)]
-            if rocks and self.cam.ok:
+            if rocks and ref is not None and not ref.get("near"):    # ติดตามก้อนที่ล็อกไว้ ไม่หันไปหาก้อนอื่น
+                rocks.sort(key=lambda r: math.hypot(r["base"][0] - ref["base"][0], r["base"][1] - ref["base"][1]))
+                ref = rocks[0]
+            if rocks and self.cam.ok and not (rock or {}).get("near"):
                 offr = rocks[0]["bbox"][0] + rocks[0]["bbox"][2] / 2.0 - fr.A("char_feet")[0]
-                if abs(offr) > LANE_HALF * fr.sx:                # หินไม่อยู่หน้าตัวละคร: หมุนกล้องให้เข้าเส้นก่อนตีใหม่
+                if abs(offr) > 1.6 * LANE_HALF * fr.sx:                # หินไม่อยู่หน้าตัวละคร: หมุนกล้องให้เข้าเส้นก่อนตีใหม่
                     ui(f"🔴 ตียังไม่โดน หินอยู่ข้าง {abs(offr):.0f}px → หมุนกล้องให้เข้าเส้น")
                     self.turn_to_lane(fr, rocks[0])
                     nap(0.2)
