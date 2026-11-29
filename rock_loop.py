@@ -1738,6 +1738,7 @@ class Camera:
     def __init__(self, dev):
         self.dev = dev
         self.ratio = None
+        self.ratio_dir = {}                           # อัตราแยกทิศลาก (+1/-1): กล้องหมุนซ้ายกับขวาได้ไม่เท่ากัน เรียนรู้จากผลจริง
         self.axis = "x"
         self.ok = False
 
@@ -1783,6 +1784,12 @@ class Camera:
         self._drag_axis(d, axis or self.axis, ms)
         nap(0.3)
         dx, dy, _ = scene_shift(a, self.settle(base=a))
+        if self.ratio and abs(d) >= 40 and abs(dx) >= 8 and abs(dx) >= 1.5 * abs(dy) and (axis or self.axis) == self.axis:
+            r = dx / d
+            if r * self.ratio > 0 and 0.5 <= abs(r / self.ratio) <= 2.0:
+                k = 1 if d > 0 else -1
+                old = self.ratio_dir.get(k)
+                self.ratio_dir[k] = r if old is None else 0.6 * old + 0.4 * r
         return dx, dy
 
     def try_calibrate(self, verbose=True):
@@ -1854,6 +1861,7 @@ class Camera:
             log(f"[กล้อง] ไป-กลับแล้ว คลาดจากจุดเดิม {rx:+.0f}px (รอบ {attempt + 1})")
             if len(rs) == 2 and rs[0] * rs[1] > 0:
                 self.ratio = float(np.median(rs))
+                self.ratio_dir = {-1: rs[0], 1: rs[1]}                 # ลากซ้าย(-110)/ขวา(+110) ได้อัตราไม่เท่ากัน เก็บแยกทิศ
                 return True
             if attempt == 0:
                 ui("🎥 วัดไม่ชัด ลองหมุนทดสอบอีกรอบ")
@@ -1933,7 +1941,8 @@ class Camera:
     def turn_by(self, shift_px, ms=None):
         """หมุนให้ฉากขยับ shift_px (บวก = กล้องหันซ้าย / ลบ = หันขวา) -> ฉากขยับจริงกี่ px"""
         shift_px = max(-CAM_MAX_SHIFT, min(CAM_MAX_SHIFT, shift_px))
-        d = shift_px / self.ratio
+        k = 1 if shift_px / self.ratio > 0 else -1
+        d = shift_px / (self.ratio_dir.get(k) or self.ratio)
         d = max(-CAM_DRAG_PX, min(CAM_DRAG_PX, d))
         if abs(d) < 12:
             d = math.copysign(12, d)
@@ -2509,13 +2518,17 @@ class RockLoop:
     def turn_to_lane(self, fr, tgt):
         """หมุนกล้องให้หินที่ล็อกเข้ามาอยู่ในเส้น (กลางจอ ±LANE_IN) หมุนเต็มระยะที่เยื้อง ไม่หมุนสั้น
         -> (frame, หินก้อนที่ล็อก หรือ None ถ้าเสียเป้า, อยู่ในเส้นแล้วไหม)"""
-        prev = None
+        prev, flips = None, 0
         for i in range(ALIGN_MAX_TURNS):
             feet = fr.A("char_feet")
             off = tgt["bbox"][0] + tgt["bbox"][2] / 2.0 - feet[0]
             if abs(off) <= LANE_IN * fr.sx:
                 return fr, tgt, True
-            gain = ALIGN_GAIN * (0.7 if prev is not None and prev * off < 0 else 1.0)   # หมุนเลยแล้ว หมุนกลับน้อยลงกันแกว่ง
+            if prev is not None and prev * off < 0:               # หมุนเลยเส้นไปอีกฝั่ง: ลดแรงลงเรื่อยๆ ทุกครั้งที่ข้ามเส้น กันแกว่งซ้ายขวา
+                flips += 1
+            gain = ALIGN_GAIN * (0.6 ** flips)
+            if i >= 4 and abs(off) <= LANE_HALF * fr.sx:          # หมุนมาหลายรอบแล้ว ใกล้เส้นพอ ไม่ต้องแก้ละเอียดต่อ (ปล่อยให้เดินแก้ระหว่างทาง)
+                return fr, tgt, True
             prev = off
             log(f"[หมุน] หินอยู่ห่าง {abs(off) / (STRIP_W * fr.sx):.1f} ช่อง ({'ซ้าย' if off < 0 else 'ขวา'})")
             cmd = max(-ALIGN_STEP_CAP, min(ALIGN_STEP_CAP, -off * gain))
@@ -2604,7 +2617,7 @@ class RockLoop:
             side = "ซ้าย" if off < -LANE_HALF * fr.sx else ("ขวา" if off > LANE_HALF * fr.sx else "กลาง")
             inlane = (not self.cam.ok) or abs(off) <= LANE_HALF * fr.sx
             last_inlane = inlane
-            if self.cam.ok and tt > 0.6 and abs(off) > LANE_IN * fr.sx:      # ยังไกล: ต้องหันให้ตรงกลางจริงก่อนเดินตรง ไม่เดินเฉียง
+            if self.cam.ok and tt > 0.6 and abs(off) > LANE_IN * 1.3 * fr.sx:   # ยังไกล: เยื้องเกิน ~58px ค่อยหมุนใหม่ (หมุนเข้าเส้นแคบ ±45 แล้วเดินได้ กันหมุนซ้ายขวาถี่)
                 inlane = False
             if inlane and (tt <= ARRIVE_T or (ATTACK_TRY_DIST > 0 and seg <= ATTACK_TRY_DIST * fr.sy)):        # ชิดตัว + อยู่หน้าตัวละคร (ในเส้น) ถึงกดตีได้
                 save_live(draw_track(fr, rocks, tgt, off, True, dist))
