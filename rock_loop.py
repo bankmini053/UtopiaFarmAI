@@ -120,7 +120,7 @@ HOLD_MS = 1200                # กดค้างดาบครั้งละ
 HIT_TIMEOUT = 150             # ตีหินก้อนเดียวไม่เกินกี่วินาที
 HP_NO_DROP_RETRY = 2          # เลือดไม่ลดกี่รอบติดกัน -> ขยับเข้าไปอีกนิดแล้วกดใหม่
 TIRED_REST_SEC = 12           # รอสแตมิน่าฟื้น
-STEP_MS_MIN, STEP_MS_MAX = 350, 3000
+STEP_MS_MIN, STEP_MS_MAX = 350, 1100
 NEAR_TRUST_DIST = 170          # ใช้ 'สีหินรอบตัวเยอะ = ชิดแล้ว' ได้ก็ต่อเมื่อหินที่เห็นอยู่ไม่เกินระยะนี้ (กันนับพื้น/ตัวละครผิด)
 WALK_MS_PER_PX = 18            # เดินเข้าหาหินตอนตีไม่โดน: ms ต่อ px ที่ยังขาด (ตัวละครเดินช้า ~55px/วิ)
 NEAR_DIST = 105               # ระยะ (px อ้างอิง) เท้า->ฐานหิน ที่ลองตีได้
@@ -2567,7 +2567,8 @@ class RockLoop:
         last_dist = last_seg = None
         last_inlane, last_t = False, None
         walked_last, last_y = False, None
-        side_tries = diag_n = 0
+        side_tries = diag_n = diag_bad = 0
+        diag_walked, diag_prev = False, None
         for step in range(APPROACH_MAX_STEPS):
             fr = self.frame()
             feet = fr.A("char_feet")
@@ -2577,7 +2578,9 @@ class RockLoop:
                 return self._arrived(fr)
             rocks, _ = find_rocks(fr, self.names, self.profiles)
             rocks = [r for r in rocks if not self.blacklisted(r)]
-            same = sorted((r for r in rocks if math.hypot(r["base"][0] - last[0], r["base"][1] - last[1]) < LOCK_RADIUS * fr.sx),
+            rad = LOCK_RADIUS * fr.sx * (1.7 if (walked_now or diag_walked) else 1.0)      # เพิ่งเดิน: หินขยับในภาพมาก ขยายรัศมีหา กันเสียเป้า
+            diag_walked = False
+            same = sorted((r for r in rocks if math.hypot(r["base"][0] - last[0], r["base"][1] - last[1]) < rad),
                           key=lambda r: math.hypot(r["base"][0] - last[0], r["base"][1] - last[1]))
             if walked_now and last_y is not None:                # เพิ่งเดินหน้า: หินก้อนเดิมต้องเลื่อนลงมาหาตัว (y ไม่น้อยลง) ถ้าหายไปอยู่ไกลกว่าเดิม = เห็นก้อนอื่น ไม่ใช่ก้อนเดิม
                 same = [r for r in same if r["base"][1] >= last_y - 20 * fr.sy]
@@ -2618,7 +2621,7 @@ class RockLoop:
             last_t = tt
             ms = int(min(STEP_MS_MAX, max(STEP_MS_MIN, dist * (3.0 if dist > 200 * fr.sy else 1.6))))
             if tt >= 1.6:                                        # ไกล: เดินก้าวยาว ~60% ของระยะที่เหลือ แล้วคำนวณใหม่ทุกก้าว
-                ms = int(min(STEP_MS_MAX, max(ms, (tt - 0.6) * span * WALK_MS_PER_PX * 0.6)))
+                ms = int(min(STEP_MS_MAX, max(ms, (tt - 0.6) * span * WALK_MS_PER_PX * 0.45)))
             if tt < 1.6:                                         # ใกล้แล้ว เดินสั้นๆ ให้ชิดเท้าพอดี ไม่เลยหิน
                 ms = int(min(ms, max(250, (tt - REACH_LEVELS[0]) * span * WALK_MS_PER_PX)))
             cx = tgt["bbox"][0] + tgt["bbox"][2] / 2.0
@@ -2645,17 +2648,24 @@ class RockLoop:
                     continue
             if self.cam.ok:
                 log(f"[เดิน] ก้าว {step + 1}: หินอยู่ด้าน{side} (เยื้อง {off:+.0f}px) ห่าง {dist:.0f}px")
+                if diag_prev is not None:                                  # อ่านผลหลังเดินเฉียงทุกก้าว: ระยะเพิ่มขึ้นติดกัน 2 ก้าว = ไปผิดทาง/เลยหิน เลิกเดินเฉียง ไปหมุนกล้องแทน
+                    diag_bad = diag_bad + 1 if dist > diag_prev + 8 * fr.sy else 0
+                    log(f"[เดิน] หลังเดินเฉียง ระยะ {diag_prev:.0f}->{dist:.0f} เยื้อง {off:+.0f}")
+                    if diag_bad >= 2:
+                        diag_n = DIAG_MAX
+                    diag_prev = None
                 if not inlane and tt < DIAG_T and abs(off) <= DIAG_OFF * fr.sx and diag_n < DIAG_MAX:
                     # เดินเฉียงเข้าหาหินเลย (ไม่ต้องหมุนกล้องให้ตรง) ทุกทิศ เลี่ยงต้นไม้บังทางตรงได้ คำนวณใหม่ทุกก้าว
                     diag_n += 1
                     ddx, ddy = tgt["base"][0] - feet[0], tgt["base"][1] - feet[1]
-                    ms_d = int(min(0.55 * LOCK_RADIUS * WALK_MS_PER_PX, max(250, math.hypot(ddx, ddy) * WALK_MS_PER_PX * 0.6)))   # ก้าวไม่ยาวเกินจนหินหลุดรัศมีล็อก
+                    ms_d = int(min(700, max(250, math.hypot(ddx, ddy) * WALK_MS_PER_PX * 0.5)))   # ก้าวไม่ยาวเกินจนหินหลุดรัศมีล็อก
                     save_live(draw_track(fr, rocks, tgt, off, False, dist))
                     ui(f"↗️ เดินเฉียงเข้าหาหิน (เยื้อง {off:+.0f}px ห่าง {dist:.0f})")
                     log(f"[เดิน] เฉียง dx={ddx:+.0f} dy={ddy:+.0f} นาน {ms_d}ms")
                     d.joystick(ddx, ddy, ms_d)
                     nap(0.05)
                     last, last_dist = tgt["base"], None
+                    diag_prev, diag_walked = dist, True
                     continue
                 if not inlane:
                     save_live(draw_track(fr, rocks, tgt, off, False, dist))
