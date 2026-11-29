@@ -194,6 +194,7 @@ COUNTDOWN_SEC = 10
 
 # กล้อง: ลากนิ้วที่ camera_start ไปซ้าย/ขวา (จอแนวนอน) ระบบวัดเองว่าลาก 1px แล้วฉากขยับกี่px (มีเครื่องหมาย)
 CAM_DRAG_PX = 260             # ระยะลากต่อครั้งตอนกวาด
+CAM_DEFAULT_RATIO = -1.11         # อัตรากล้องเริ่มต้น (ฉากขยับ/นิ้วลาก) ใช้ตอนผู้ใช้ยืนยันว่ากล้องหมุนแต่วัดไม่ได้
 CAM_DRAG_MS = 380
 PROBE_SPAN = 390              # ตีไม่โดน: หันกล้องยาวๆ ไปทางข้างกี่ px ของฉาก เพื่อวัดว่าหินจริงอยู่ตรงไหน แล้วหมุนกลับเส้นตรงเดิม
 PROBE_STEP = 130
@@ -229,6 +230,29 @@ DEBUG = False
 
 _real_sleep = time.sleep
 STOP_FLAG = threading.Event()
+ASK_PENDING = threading.Event()               # กำลังรอผู้ใช้ตอบ y/n (ตัวอ่านคีย์บอร์ดจะส่งคำตอบมาที่ ASK_ANSWER)
+ASK_ANSWER = []
+ASK_TTY = {"on": False}
+
+
+def ask_yn(question, timeout=120):
+    """ถามผู้ใช้ y/n ในหน้าจอ -> 'y' | 'n' | None (ไม่มีคีย์บอร์ด/หมดเวลา) หยุดบอทได้ระหว่างรอ"""
+    if not ASK_TTY["on"]:
+        return None
+    del ASK_ANSWER[:]
+    ASK_PENDING.set()
+    try:
+        ui(f"❓ {question}  (พิมพ์ y หรือ n แล้วกด Enter)")
+        t0 = time.time()
+        while time.time() - t0 < timeout:
+            check_stop()
+            if ASK_ANSWER:
+                return ASK_ANSWER[-1]
+            time.sleep(0.1)
+        return None
+    finally:
+        ASK_PENDING.clear()
+
 STOP_FILE = os.path.join(BASE_DIR, "STOP")
 STOP_WORDS = {"q", "quit", "stop", "s", "x", "หยุด"}
 
@@ -366,13 +390,18 @@ def install_stop_handlers():
                 return
             if not line:
                 return
-            if line.strip().lower() in STOP_WORDS:
+            w_ = line.strip().lower()
+            if ASK_PENDING.is_set() and w_ in ("y", "n", "yes", "no", "ใช่", "ไม่"):
+                ASK_ANSWER.append("y" if w_ in ("y", "yes", "ใช่") else "n")
+                continue
+            if w_ in STOP_WORDS:
                 STOP_FLAG.set()
                 _arm_watchdog()
                 ui("⏹ รับ q -> หยุด")
                 return
 
     if sys.stdin is not None and sys.stdin.isatty():
+        ASK_TTY["on"] = True
         threading.Thread(target=reader, daemon=True).start()
     ui("⏹ หยุดได้: Ctrl+C / พิมพ์ q+Enter")
     ui("   หรือหน้าต่างอื่น: python rock_loop.py stop")
@@ -1787,6 +1816,8 @@ class Camera:
                 log(f"[กล้อง] ✅ หมุนซ้ายขวาได้ ({be}, {ms}ms, ลากแนว{'นอน' if self.axis == 'x' else 'ตั้ง'}) ลาก 100px -> ฉากขยับ {self.ratio * 100:+.0f}px")
                 self.save()
                 return True
+            if not getattr(self, "_asked", False) and self.ask_trust():     # วัดวิธีแรกไม่ได้: ถามผู้ใช้ก่อนลองวิธีอื่นที่ช้า
+                return True
         log("[กล้อง] ❌ กล้องไม่หมุนซ้ายขวาทุกวิธี -> บอทจะหามองหินด้วยการเดินแทน")
         TOUCH_BACKEND["camera"] = "none"
         self.ok = False
@@ -1835,9 +1866,24 @@ class Camera:
             log(f"[กล้อง] ใช้ค่าที่วัดไว้ ({TOUCH_BACKEND['camera']}, {CAM_DRAG_MS}ms, แกน {self.axis}, อัตรา {self.ratio:+.2f})")
             if self.verify():
                 return True
+            if self.ask_trust():
+                return True
             ui("🎥 ค่าที่จำไว้ใช้ไม่ได้ → วัดกล้องใหม่")
             self.ok = False
         return self.calibrate()
+
+    def ask_trust(self):
+        """วัดกล้องไม่ได้ (ฉากขยับ ~0px) -> ถามผู้ใช้ว่ากล้องหมุนจริงไหม y = หมุนจริงแต่บอทอ่านไม่ออก -> เชื่อ ใช้อัตราที่จำไว้/ค่าเริ่มต้น ไม่ต้องวัดซ้ำให้ช้า"""
+        self._asked = True
+        ans = ask_yn("กล้องในเกมหมุนจริงไหม? y=หมุนจริง (บอทอ่านไม่ออก ข้ามการวัด) / n=ไม่หมุน (ให้วัดใหม่)")
+        if ans != "y":
+            return False
+        if self.ratio is None or abs(self.ratio) < 0.3:
+            self.ratio = CAM_DEFAULT_RATIO
+        self.ok = True
+        ui(f"🎥 เชื่อผู้ใช้: กล้องหมุนได้ (อัตรา {self.ratio:+.2f})")
+        self.save()
+        return True
 
     def sweep_left(self):
         """หมุนกล้องไปทางซ้าย 1 ก้าว (ฉากเลื่อนไปทางขวา) -> ฉากขยับจริงกี่ px"""
