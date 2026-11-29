@@ -91,6 +91,7 @@ UI_EXCLUDE = [                        # โซน UI ที่ไม่มอง
     (230, 575, 1050, 720), (930, 180, 1010, 280),
 ]
 CHAR_EXCLUDE = (572, 300, 642, 572)   # ตัวละครเรา (ผม/เสื้อผ้าไม่ให้นับเป็นหิน)
+ROCK_MAX_SAT, ROCK_MAX_VAL = 50, 125   # หินจริง: สีอิ่มตัว ~30 สว่างเฉลี่ย 70-125 / ลำต้นปาล์ม: อิ่มตัว 54-75 สว่าง 130-156
 ROCK_MIN_Y = 150
 ROCK_V_FLOOR = 40
 
@@ -156,6 +157,9 @@ REPAIR_WAIT = 0.9             # รอหน้าต่างซ่อมขึ
 LOCK_RADIUS = 200             # ล็อกเป้า: หินก้อนเดิมต้องอยู่ห่างจากตำแหน่งที่ติดตามไว้ไม่เกินนี้ (px อ้างอิง) ไม่งั้นนับว่าเสียเป้า ไม่สลับไปก้อนอื่น
 ALIGN_IN = 0.6                # หมุนกล้องจนหินห่างกลางจอไม่เกิน (CAM_CENTER_BAND x ค่านี้)
 ALIGN_OUT = 1.3               # หินเยื้องเกิน (CAM_CENTER_BAND x ค่านี้) ถึงจะหมุนกล้องใหม่ (กันหมุนส่ายซ้ายขวา)
+DIAG_T = 1.5                   # ใกล้หินไม่เกินกี่ช่วงตัวละคร (tt) -> เดินเฉียงเข้าหาแทนการหมุนกล้อง
+DIAG_OFF = 230                 # เยื้องจากเส้นตรงได้ไม่เกินกี่ px ถึงจะเดินเฉียง (เกินนี้หมุนกล้องก่อน)
+DIAG_MAX = 6                   # เดินเฉียงได้กี่ก้าวต่อหนึ่งเป้า
 SIDE_TRY_MAX = 3               # ระหว่างเดินเข้าหาหิน ลองกดตีหินข้างตัวได้กี่ครั้งต่อหนึ่งเป้า
 SIDE_TRY_DIST = 45             # หินข้างตัวต้องชิดตัวละครจริงๆ (ฐานห่างจากเท้าไม่เกินนี้) ถึงจะลองกดตี
 SIDE_TRY_MIN_T = 1.0           # เป้าที่ล็อกยังไกลกว่านี้ (หน่วยช่วงตัวละคร) ถึงจะลองตีหินข้าง ใกล้แล้วให้โฟกัสตีเป้าก่อน
@@ -738,8 +742,9 @@ def find_rocks(fr, names, profiles):
     k = max(3, int(5 * fr.sy))
     m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
     m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
-    n, _, st, _ = cv2.connectedComponentsWithStats(m, connectivity=8)
+    n, lab, st, _ = cv2.connectedComponentsWithStats(m, connectivity=8)
     feet = fr.A("char_feet")
+    hsv_all = None
     rocks = []
     for i in range(1, n):
         x, y, w, h, a = [int(v) for v in st[i]]
@@ -751,6 +756,11 @@ def find_rocks(fr, names, profiles):
             continue
         if a / float(w * h) < 0.28:
             continue
+        if hsv_all is None:
+            hsv_all = cv2.cvtColor(fr.img, cv2.COLOR_BGR2HSV)
+        px = hsv_all[y:y + h, x:x + w][lab[y:y + h, x:x + w] == i]
+        if px.size and float(px[:, 1].mean()) > ROCK_MAX_SAT and float(px[:, 2].mean()) > ROCK_MAX_VAL:
+            continue                                    # สว่าง+สีอิ่มตัว = ลำต้นปาล์มลายขาว/ทราย ไม่ใช่หินเทาเข้ม
         base = (x + w // 2, y + h)
         if base[1] < ROCK_MIN_Y * fr.sy:
             continue
@@ -2557,7 +2567,7 @@ class RockLoop:
         last_dist = last_seg = None
         last_inlane, last_t = False, None
         walked_last, last_y = False, None
-        side_tries = 0
+        side_tries = diag_n = 0
         for step in range(APPROACH_MAX_STEPS):
             fr = self.frame()
             feet = fr.A("char_feet")
@@ -2635,6 +2645,18 @@ class RockLoop:
                     continue
             if self.cam.ok:
                 log(f"[เดิน] ก้าว {step + 1}: หินอยู่ด้าน{side} (เยื้อง {off:+.0f}px) ห่าง {dist:.0f}px")
+                if not inlane and tt < DIAG_T and abs(off) <= DIAG_OFF * fr.sx and diag_n < DIAG_MAX:
+                    # ใกล้หินแล้ว: เดินเฉียงเข้าหาเลย (ไม่ต้องหมุนกล้อง) ลดการหมุนซ้ายขวา/เลี่ยงต้นไม้บังทางตรง คำนวณใหม่ทุกก้าว
+                    diag_n += 1
+                    ddx, ddy = tgt["base"][0] - feet[0], tgt["base"][1] - feet[1]
+                    ms_d = int(min(900, max(250, math.hypot(ddx, ddy) * WALK_MS_PER_PX * 0.7)))
+                    save_live(draw_track(fr, rocks, tgt, off, False, dist))
+                    ui(f"↗️ ใกล้หินแล้ว เดินเฉียงเข้าหา (เยื้อง {off:+.0f}px)")
+                    log(f"[เดิน] เฉียง dx={ddx:+.0f} dy={ddy:+.0f} นาน {ms_d}ms")
+                    d.joystick(ddx, ddy, ms_d)
+                    nap(0.05)
+                    last, last_dist = tgt["base"], None
+                    continue
                 if not inlane:
                     save_live(draw_track(fr, rocks, tgt, off, False, dist))
                     ui(f"🔴 หินอยู่{side} {abs(off):.0f}px นอกเส้น → หมุนกล้องให้เข้าเส้น")
