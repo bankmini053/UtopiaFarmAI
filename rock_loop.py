@@ -102,7 +102,7 @@ ROCK_V_FLOOR = 40
 # ช่วงเวลาในเกม (นาทีของวัน): เช้ามืด 05:20-06:20 / กลางวัน 06:20-19:50 / กลางคืน 19:50-05:20
 PERIODS = {"dawn": (5 * 60 + 20, 6 * 60 + 20), "day": (6 * 60 + 20, 19 * 60 + 50), "night": (19 * 60 + 50, 5 * 60 + 20)}
 TWILIGHT_BLEND_MIN = 40       # ใกล้รอยต่อ ±นาที ใช้โทนม่วง 'dawn' ร่วมด้วย (แสงเปลี่ยนไม่ตรงเวลาเป๊ะ)
-CLOCK_READ_INTERVAL = 3.0     # อ่านนาฬิกาทุกกี่วินาที
+CLOCK_READ_INTERVAL = 15.0    # อ่านนาฬิกาทุกกี่วินาที
 CLOCK_FALLBACK_VISUAL = True  # อ่านไม่ได้เลย -> เดาจากแสงของฉาก
 
 # ชื่อบนแถบเป้าหมาย: ต้องมีคำเหล่านี้ (ตัวพิมพ์เล็ก) จึงถือว่าเป็นแร่ / ชื่อที่ห้ามตี
@@ -162,7 +162,7 @@ LOCK_RADIUS = 200             # ล็อกเป้า: หินก้อน�
 ALIGN_IN = 0.6                # หมุนกล้องจนหินห่างกลางจอไม่เกิน (CAM_CENTER_BAND x ค่านี้)
 ALIGN_OUT = 1.3               # หินเยื้องเกิน (CAM_CENTER_BAND x ค่านี้) ถึงจะหมุนกล้องใหม่ (กันหมุนส่ายซ้ายขวา)
 DIAG_T = 99                    # เดินเฉียงเข้าหาหินได้ทุกระยะ (ไม่ต้องหมุนกล้องให้ตรงก่อน) หมุน 360° เฉพาะตอนมองไม่เห็นหิน
-DIAG_OFF = 99999                # เยื้องซ้าย/ขวา/ไหนก็ได้
+DIAG_OFF = 170                  # เยื้องเกินนี้ (px อ้างอิง) = หมุนจอเล็งหินก่อน แล้วเดินตรง; ไม่เกินนี้เดินเฉียงได้
 DIAG_MAX = 40                  # เดินเฉียงได้กี่ก้าวต่อหนึ่งเป้า
 SIDE_TRY_MAX = 3               # ระหว่างเดินเข้าหาหิน ลองกดตีหินข้างตัวได้กี่ครั้งต่อหนึ่งเป้า
 SIDE_TRY_DIST = 45             # หินข้างตัวต้องชิดตัวละครจริงๆ (ฐานห่างจากเท้าไม่เกินนี้) ถึงจะลองกดตี
@@ -186,7 +186,7 @@ STALE_CYCLES = 3              # เลือดไม่ลดติดกัน
 GUARD = True                  # ยามเฝ้า: ไม่เห็นปุ่มตี / อ่านพิกัดไม่ได้ ติดกันหลายครั้ง = หยุดทันที (ปิดด้วย run --no-guard)
 GUARD_SWORD_FAILS = 4         # ไม่เห็นปุ่มตีติดกันกี่เฟรมถึงหยุด
 GUARD_COORD_FAILS = 4         # อ่านพิกัดไม่ได้ติดกันกี่ครั้งถึงหยุด
-GUARD_COORD_EVERY = 8.0       # ตรวจพิกัดทุกกี่วินาที
+GUARD_COORD_EVERY = 25.0      # ตรวจพิกัดทุกกี่วินาที
 KILL_AFTER_STOP = 4.0         # สั่งหยุดแล้วโปรแกรมยังไม่ปิดภายในกี่วินาที = บังคับปิดเอง
 STUCK_FRAME_DIFF = 2.0
 NEAR_BOX = (430, 330, 790, 640)     # รอบตัวละคร: ถ้ามีสีหินเยอะ = หินอยู่ติดตัวแล้ว (หินใหญ่จนบังตัว/ถูกตัดทิ้ง)
@@ -1328,6 +1328,11 @@ def name_verdict(text, period, strict=None):
     if not text:
         return "unknown"
     words = [w for w in text.replace("|", " ").split() if w]
+    segs = [g.lower() for g in text.split("|")]
+    n_stone = sum(1 for g in segs if any(difflib.SequenceMatcher(None, "stone", w).ratio() >= 0.7 for w in g.replace("_", " ").split()))
+    n_iron = sum(1 for g in segs if any(difflib.SequenceMatcher(None, "iron", w).ratio() >= 0.75 for w in g.replace("_", " ").split()))
+    if n_stone and n_stone >= n_iron:
+        return "bad"                                    # ชื่อ Stone Mine = หินธรรมดา ไม่ใช่แร่ (โหวตตามจำนวนรอบ OCR ที่อ่านได้)
     close = lambda k, thr: k in text or any(difflib.SequenceMatcher(None, k, w).ratio() >= thr for w in words)
     if any(close(b, 0.75) for b in NAME_BLOCKLIST):
         return "bad"
