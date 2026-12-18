@@ -190,6 +190,8 @@ KILL_AFTER_STOP = 4.0         # สั่งหยุดแล้วโปรแ
 STUCK_FRAME_DIFF = 2.0
 NEAR_BOX = (430, 330, 790, 640)     # รอบตัวละคร: ถ้ามีสีหินเยอะ = หินอยู่ติดตัวแล้ว (หินใหญ่จนบังตัว/ถูกตัดทิ้ง)
 NEAR_PIX = 9000                     # พื้นที่สีหิน (px อ้างอิง) ในกรอบด้านบนที่ถือว่า 'ถึงหินแล้ว'
+RELOCK_NEAR = 240             # เดินเข้าใกล้ก้อนที่ล็อกจนห่างไม่เกินนี้ (px อ้างอิง) แล้วก้อนนั้นหาย/ไปล็อกก้อนที่ไกลกว่ามาก = ก้อนเดิมเข้าเขตตัวละคร (ถึงแล้ว) ไม่ใช่เปลี่ยนเป้า
+RELOCK_JUMP = 70              # ระยะที่เห็นเพิ่มขึ้นเกินนี้หลังเดินเข้าหา ถือว่าเป็นหินคนละก้อน
 LOST_NEAR_DIST = 330                # หินหายตอนห่างไม่เกินนี้ = เดินชนติดแล้ว (ไม่ใช่หลุดจอ) -> ตีเลย
 PROGRESS_MIN = 10                   # เดินแล้วระยะต้องลดอย่างน้อยกี่ px ไม่งั้นนับว่า 'ไม่คืบหน้า'
 UNSTICK_MAX = 4                     # ติดสิ่งกีดขวางกี่ครั้งติดกันแล้วยอมข้ามหินก้อนนี้
@@ -2689,6 +2691,7 @@ class RockLoop:
         blocked = no_prog = stalls = walks = peeks = 0
         last_dist = last_seg = None
         last_inlane, last_t = False, None
+        prev_seen = None                                          # ระยะของก้อนที่ล็อกในก้าวที่แล้ว (ไม่รีเซ็ตหลังเดินเฉียง/หมุนกล้อง)
         walked_last, last_y = False, None
         side_tries = diag_n = diag_bad = 0
         diag_walked, diag_prev = False, None
@@ -2702,6 +2705,7 @@ class RockLoop:
             rocks, _ = self.rocks_in(fr)
             rocks = [r for r in rocks if not self.blacklisted(r)]
             rad = LOCK_RADIUS * fr.sx * (1.7 if (walked_now or diag_walked) else 1.0)      # เพิ่งเดิน: หินขยับในภาพมาก ขยายรัศมีหา กันเสียเป้า
+            moved_prev = walked_now or diag_walked                # ก้าวที่แล้วเดินเข้าหาหิน (ตรงหรือเฉียง)
             diag_walked = False
             same = sorted((r for r in rocks if math.hypot(r["base"][0] - last[0], r["base"][1] - last[1]) < rad),
                           key=lambda r: math.hypot(r["base"][0] - last[0], r["base"][1] - last[1]))
@@ -2733,10 +2737,16 @@ class RockLoop:
                     ui("⚠️ มองไม่เห็นหิน → หมุนมองหา 360°")
                     return None                                  # mine_one -> find_target -> scan360 แล้วหันตรงตามขั้นตอนใหม่
                 continue
-            lost, last = 0, tgt["base"]
-            last_y = tgt["base"][1]
             dx, dy = tgt["base"][0] - feet[0], tgt["base"][1] - feet[1]
             dist = math.hypot(dx, dy)
+            if moved_prev and prev_seen is not None and prev_seen <= RELOCK_NEAR * fr.sy and dist > prev_seen + RELOCK_JUMP * fr.sy:
+                # เดินเข้าใกล้จนก้อนเดิมหายจากภาพ (เข้าเขตตัวละคร/UI) แล้วระบบเห็นก้อนอื่นที่ไกลกว่ามาก: ไม่เดินหนีไปก้อนอื่น ตีก้อนที่ชิดตัวเลย
+                log(f"[เดิน] ระยะกระโดด {prev_seen:.0f}->{dist:.0f} หลังเดินเข้าหา = ก้อนเดิมหายตอนใกล้")
+                ui("📍 ก้อนเดิมหายตอนชิดตัว → ถือว่าถึงแล้ว ลองกดตี")
+                return self._arrived(fr)
+            prev_seen = dist
+            lost, last = 0, tgt["base"]
+            last_y = tgt["base"][1]
             seg = seg_dist(fr, tgt["base"])
             last_seg = seg
             span = max(1.0, feet[1] - fr.A("char_head")[1])
