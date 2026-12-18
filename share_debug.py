@@ -10,7 +10,7 @@ share_debug.py - ส่งล็อก/ภาพดีบักของบอ�
   python share_debug.py --watch    # ส่งทุก 60 วินาทีขณะบอทรัน (เปิดอีกหน้าต่าง Termux) กด Ctrl+C หยุด
   python share_debug.py --watch --every 30
 
-ส่งอะไรบ้าง: debug/bot.log (ท้ายไฟล์), debug/time_log.csv, debug/fail_*.png, debug/live.jpg, debug/calibrate.png
+ส่งอะไรบ้าง: ภาพจอล่าสุด 4 ภาพ (snap_0..3.jpg แคปเองทุกครั้งที่ส่ง), debug/bot.log (ท้ายไฟล์), debug/time_log.csv, debug/fail_*.png, debug/live.jpg, debug/calibrate.png
 ต้อง push ขึ้น GitHub ได้จากเครื่องนี้ (ตั้ง token ไว้แล้ว เช่น git config credential.helper store)
 """
 import argparse
@@ -27,7 +27,9 @@ WORK = os.path.join(os.path.expanduser("~"), ".debug_share")
 BRANCH = "debug-logs"
 LOG_TAIL = 3000
 CSV_TAIL = 500
-IMAGES = ["live.jpg", "calibrate.png", "fail_frame.png", "fail_clock_A.png", "fail_coords_A.png",
+SNAPS = 4                                   # เก็บภาพจอล่าสุดกี่ภาพ (snap_0 = ใหม่สุด)
+SNAP_WIDTH = 720
+IMAGES = ["snap_%d.jpg" % i for i in range(SNAPS)] + ["live.jpg", "calibrate.png", "fail_frame.png", "fail_clock_A.png", "fail_coords_A.png",
           "fail_clock_B.png", "fail_coords_B.png"]
 
 
@@ -59,6 +61,38 @@ def prepare():
         sh(["git", "remote", "set-url", "origin", origin_url()], cwd=WORK)
 
 
+def snap():
+    """แคปภาพจอเกมเก็บไว้ที่ debug/snap_0.jpg (ใหม่สุด) ... snap_3.jpg ย่อให้เล็ก ใช้ su แบบเดียวกับบอท"""
+    try:
+        import cv2
+        import numpy as np
+    except Exception:
+        return
+    data = b""
+    for prefix in (["su", "-c"], ["sh", "-c"]):
+        try:
+            r = subprocess.run(prefix + ["screencap -p"], capture_output=True, timeout=20)
+        except Exception:
+            continue
+        if len(r.stdout) > 2000:
+            data = r.stdout
+            break
+    if not data:
+        return
+    img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+    if img is None:
+        return
+    h, w = img.shape[:2]
+    if w > SNAP_WIDTH:
+        img = cv2.resize(img, (SNAP_WIDTH, int(h * SNAP_WIDTH / w)), interpolation=cv2.INTER_AREA)
+    os.makedirs(DEBUG, exist_ok=True)
+    for i in range(SNAPS - 1, 0, -1):
+        a, b = os.path.join(DEBUG, f"snap_{i - 1}.jpg"), os.path.join(DEBUG, f"snap_{i}.jpg")
+        if os.path.exists(a):
+            os.replace(a, b)
+    cv2.imwrite(os.path.join(DEBUG, "snap_0.jpg"), img, [cv2.IMWRITE_JPEG_QUALITY, 60])
+
+
 def collect():
     n = 0
     for old in glob.glob(os.path.join(WORK, "*")):
@@ -86,6 +120,7 @@ def collect():
 
 def push_once():
     prepare()
+    snap()
     n = collect()
     if n == 0:
         print("⚠️ ไม่เจอไฟล์ในโฟลเดอร์ debug/ (บอทยังไม่เคยรัน?)")
