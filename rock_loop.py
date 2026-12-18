@@ -3016,8 +3016,8 @@ class RockLoop:
                     ui("⛏ เลือดหมดแล้ว")
                     return "empty"
                 unread += 1                                  # เลือดเหลือเยอะ (หรือยังไม่เคยอ่านได้) แต่อ่านได้ 0 = อ่านเลือดไม่ได้ ตีต่อ ไม่เหมาว่าหมด
-                log(f"[ตี] อ่านเลือดได้ 0 แต่ยังไม่เห็นรูปมือ/เลือดก่อนหน้า {0 if last_hp is None else last_hp * 100:.0f}% ({unread}/8)")
-                if unread >= 8:
+                log(f"[ตี] อ่านเลือดได้ 0 แต่ยังไม่เห็นรูปมือ/เลือดก่อนหน้า {0 if last_hp is None else last_hp * 100:.0f}% ({unread}/{3 if last_hp is None else 8})")
+                if unread >= (3 if last_hp is None else 8):      # ไม่เคยอ่านเลือดได้เลย (มักไม่ใช่เป้าที่ตีได้ เช่น Stone Mine) เลิกเร็ว
                     ui("⚠️ อ่านเลือดไม่ได้")
                     return "lost"
                 ui("⛏ อ่านเลือดไม่ได้ → ตีต่อ")
