@@ -10,7 +10,7 @@ share_debug.py - ส่งล็อก/ภาพดีบักของบอ�
   python share_debug.py --watch    # ส่งทุก 60 วินาทีขณะบอทรัน (เปิดอีกหน้าต่าง Termux) กด Ctrl+C หยุด
   python share_debug.py --watch --every 30
 
-ส่งอะไรบ้าง: ภาพจอล่าสุด 4 ภาพ (snap_0..3.jpg แคปเองทุกครั้งที่ส่ง), debug/bot.log (ท้ายไฟล์), debug/time_log.csv, debug/fail_*.png, debug/live.jpg, debug/calibrate.png
+ส่งอะไรบ้าง: ภาพจอล่าสุด 40 ภาพ (โฟลเดอร์ snaps/ แคปทุก 2 วินาที ปรับด้วย --snap-every 1), debug/bot.log (ท้ายไฟล์), debug/time_log.csv, debug/fail_*.png, debug/live.jpg, debug/calibrate.png
 ต้อง push ขึ้น GitHub ได้จากเครื่องนี้ (ตั้ง token ไว้แล้ว เช่น git config credential.helper store)
 """
 import argparse
@@ -27,9 +27,10 @@ WORK = os.path.join(os.path.expanduser("~"), ".debug_share")
 BRANCH = "debug-logs"
 LOG_TAIL = 3000
 CSV_TAIL = 500
-SNAPS = 4                                   # เก็บภาพจอล่าสุดกี่ภาพ (snap_0 = ใหม่สุด)
-SNAP_WIDTH = 720
-IMAGES = ["snap_%d.jpg" % i for i in range(SNAPS)] + ["live.jpg", "calibrate.png", "fail_frame.png", "fail_clock_A.png", "fail_coords_A.png",
+RING = 40                                   # เก็บภาพจอล่าสุดกี่ภาพ (แคปทุก --snap-every วินาที)
+SNAP_WIDTH = 540
+RING_DIR = os.path.join(DEBUG, "snaps")
+IMAGES = ["live.jpg", "calibrate.png", "fail_frame.png", "fail_clock_A.png", "fail_coords_A.png",
           "fail_clock_B.png", "fail_coords_B.png"]
 
 
@@ -62,12 +63,12 @@ def prepare():
 
 
 def snap():
-    """แคปภาพจอเกมเก็บไว้ที่ debug/snap_0.jpg (ใหม่สุด) ... snap_3.jpg ย่อให้เล็ก ใช้ su แบบเดียวกับบอท"""
+    """แคปภาพจอเกมเก็บไว้ที่ debug/snaps/HHMMSS.jpg (เก็บล่าสุด RING ภาพ) ใช้ su แบบเดียวกับบอท"""
     try:
         import cv2
         import numpy as np
     except Exception:
-        return
+        return False
     data = b""
     for prefix in (["su", "-c"], ["sh", "-c"]):
         try:
@@ -78,19 +79,37 @@ def snap():
             data = r.stdout
             break
     if not data:
-        return
+        return False
     img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
     if img is None:
-        return
+        return False
     h, w = img.shape[:2]
     if w > SNAP_WIDTH:
         img = cv2.resize(img, (SNAP_WIDTH, int(h * SNAP_WIDTH / w)), interpolation=cv2.INTER_AREA)
-    os.makedirs(DEBUG, exist_ok=True)
-    for i in range(SNAPS - 1, 0, -1):
-        a, b = os.path.join(DEBUG, f"snap_{i - 1}.jpg"), os.path.join(DEBUG, f"snap_{i}.jpg")
-        if os.path.exists(a):
-            os.replace(a, b)
-    cv2.imwrite(os.path.join(DEBUG, "snap_0.jpg"), img, [cv2.IMWRITE_JPEG_QUALITY, 60])
+    os.makedirs(RING_DIR, exist_ok=True)
+    cv2.imwrite(os.path.join(RING_DIR, time.strftime("%H%M%S") + ".jpg"), img, [cv2.IMWRITE_JPEG_QUALITY, 55])
+    old = sorted(glob.glob(os.path.join(RING_DIR, "*.jpg")))[:-RING]
+    for f in old:
+        try:
+            os.remove(f)
+        except OSError:
+            pass
+    return True
+
+
+def snap_loop(every):
+    """เธรดแคปจอต่อเนื่องทุก every วินาที (รันคู่กับการส่งขึ้น GitHub)"""
+    import threading
+
+    def run():
+        while True:
+            t0 = time.time()
+            try:
+                snap()
+            except Exception:
+                pass
+            time.sleep(max(0.2, every - (time.time() - t0)))
+    threading.Thread(target=run, daemon=True).start()
 
 
 def collect():
@@ -98,6 +117,13 @@ def collect():
     for old in glob.glob(os.path.join(WORK, "*")):
         if os.path.isfile(old):
             os.remove(old)
+    shutil.rmtree(os.path.join(WORK, "snaps"), ignore_errors=True)
+    ring = sorted(glob.glob(os.path.join(RING_DIR, "*.jpg")))
+    if ring:
+        os.makedirs(os.path.join(WORK, "snaps"), exist_ok=True)
+        for f in ring:
+            shutil.copy2(f, os.path.join(WORK, "snaps", os.path.basename(f)))
+        n += len(ring)
     log = os.path.join(DEBUG, "bot.log")
     if os.path.exists(log):
         with open(os.path.join(WORK, "bot.log"), "w", encoding="utf-8") as f:
@@ -118,9 +144,10 @@ def collect():
     return n
 
 
-def push_once():
+def push_once(take_snap=True):
     prepare()
-    snap()
+    if take_snap:
+        snap()
     n = collect()
     if n == 0:
         print("⚠️ ไม่เจอไฟล์ในโฟลเดอร์ debug/ (บอทยังไม่เคยรัน?)")
@@ -141,15 +168,17 @@ def push_once():
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--watch", action="store_true", help="ส่งซ้ำเรื่อยๆ")
-    ap.add_argument("--every", type=int, default=60, help="ทุกกี่วินาที (ใช้กับ --watch)")
+    ap.add_argument("--every", type=int, default=60, help="ส่งขึ้น GitHub ทุกกี่วินาที (ใช้กับ --watch)")
+    ap.add_argument("--snap-every", type=float, default=2.0, help="แคปจอทุกกี่วินาที (ใช้กับ --watch) ใส่ 1 = ทุกวินาที")
     a = ap.parse_args()
     if not a.watch:
         sys.exit(0 if push_once() else 1)
-    print(f"ส่งทุก {a.every} วินาที กด Ctrl+C เพื่อหยุด")
+    snap_loop(max(0.5, a.snap_every))
+    print(f"แคปจอทุก {a.snap_every:g} วินาที เก็บ {RING} ภาพล่าสุด / ส่งขึ้น GitHub ทุก {a.every} วินาที กด Ctrl+C เพื่อหยุด")
     fails = 0
     while True:
         try:
-            ok = push_once()
+            ok = push_once(take_snap=False)
         except Exception as e:
             print("⛔", e)
             ok = False
