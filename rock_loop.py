@@ -133,8 +133,8 @@ ENGAGE_TRIES = 8              # ตีไม่โดนเป้ากี่ค
 SEARCH_MAX_ROUNDS = 25
 AFTER_PICK_WAIT = 0.8         # รอหลังกด Pick All ก่อนทำอย่างอื่น
 COLLECT_DELAY = 0.0           # รอกี่วินาทีหลังเลือดหมดก่อนกดปุ่มมือครั้งแรก (ปรับด้วย run --collect-delay)
-PICK_WAIT = 0.4               # กดปุ่มมือแล้วรอกี่วินาทีก่อนเช็กว่าหน้าต่าง Pick All ขึ้นหรือยัง (run --pick-wait)
-PICK_TRIES = 2                # กดปุ่มมือ/หา Pick All ซ้ำกี่รอบ
+PICK_WAIT = 1.5               # กดปุ่มมือแล้วรอกี่วินาทีก่อนเช็กว่าหน้าต่าง Pick All ขึ้นหรือยัง (run --pick-wait)
+PICK_TRIES = 3                # กดปุ่มมือ/หา Pick All ซ้ำกี่รอบ
 CAM_SCAN_SLICES = 6           # มองหาหิน: หมุนรอบตัวแบ่งกี่ช่วง (6 = ช่วงละ 60°) ซ้าย -> เช็กภาพ -> ซ้าย -> เช็กภาพ
 CAM_SCAN_SHIFT = 850          # ฉากต้องเลื่อนกี่ px ต่อ 1 ช่วง (ประมาณ 60°) ปรับด้วย run --scan-shift
 SWEEP_STEPS = 5               # เดินติด: หมุนกล้องไปขวาทีละนิดกี่ก้าวเพื่อดูว่าชิดหินแล้วหรือยัง (แล้วหมุนกลับที่เดิม)
@@ -2890,7 +2890,7 @@ class RockLoop:
             log(f"[ตี] ยังไม่โดนเป้า ({t + 1}/{ENGAGE_TRIES}) -> ขยับเข้าใกล้อีกนิด")
             rocks, _ = self.rocks_in(fr)
             rocks = [r for r in rocks if not self.blacklisted(r)]
-            if t == 2 and not probed and self.cam.ok:               # ตีไม่โดนมา 2 ครั้ง: หันกล้องยาวๆ วัดหิน แล้วกลับเส้นตรง
+            if t == 4 and not probed and self.cam.ok:               # ตีไม่โดนมา 4 ครั้ง (เดิน 2 ครั้ง ดันเข้าอีกหลายรอบก่อน): หันกล้องยาวๆ วัดหิน แล้วกลับเส้นตรง
                 probed = True
                 side = 1.0
                 if ref is not None and not ref.get("near"):
