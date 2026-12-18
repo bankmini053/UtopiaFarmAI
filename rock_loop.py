@@ -93,6 +93,9 @@ UI_EXCLUDE = [                        # โซน UI ที่ไม่มอง
 CHAR_EXCLUDE = (572, 300, 642, 572)   # ตัวละครเรา (ผม/เสื้อผ้าไม่ให้นับเป็นหิน)
 ROCK_MAX_SAT, ROCK_MAX_VAL = 50, 125   # หินจริง: สีอิ่มตัว ~30 สว่างเฉลี่ย 70-125 / ลำต้นปาล์ม: อิ่มตัว 54-75 สว่าง 130-156
 ROCK_MIN_Y = 150
+ROCK_DY_WEIGHT = 1.45         # "ใกล้สุด" = ใกล้ตัวละครจริงบนพื้น: ระยะแนวตั้งในภาพ 1px = พื้นไกลกว่าแนวนอน 1px (กล้องก้มมอง) จึงถ่วงน้ำหนักแนวตั้ง
+SCAN_FULL_NEAREST = True      # หมุนมองหาหิน: ถ้าก้อนแรกที่เจอยังไกล ให้หมุนครบรอบก่อน แล้วย้อนกลับไปหาก้อนที่ใกล้ที่สุดจริงๆ
+SCAN_STOP_NEAR = 300          # เจอหินที่ใกล้กว่านี้ (px อ้างอิง ถ่วงน้ำหนักแล้ว) = ใกล้พอ หยุดหมุนล็อกเลย ไม่ต้องหมุนครบรอบ
 ROCK_V_FLOOR = 40
 
 # ช่วงเวลาในเกม (นาทีของวัน): เช้ามืด 05:20-06:20 / กลางวัน 06:20-19:50 / กลางคืน 19:50-05:20
@@ -711,10 +714,30 @@ def build_profiles(verbose=True):
     return profiles or dict(DEFAULT_PROFILES)
 
 
-def rock_mask(img, names, profiles):
+LIGHT_REF = {"day": 135.0, "dawn": 90.0, "night": 75.0}   # ความสว่างพื้นหญ้าเฉลี่ย (ช่องสีสว่างสุด) ที่โปรไฟล์ของแต่ละช่วงสร้างมา
+LIGHT_GAIN_CLAMP = (0.8, 1.25)                              # ขยับเกณฑ์ความสว่างตามแสงฉากได้ไม่เกินนี้
+
+
+def scene_light(img):
+    """ความสว่างพื้นหญ้ารอบตัวละคร (ช่องสีสว่างสุดเฉลี่ย) ใช้ปรับเกณฑ์สีหินตามแสงจริงของเฟรม (แสงเปลี่ยนต่อเนื่อง ไม่ใช่ 3 ระดับ)"""
+    h, w = img.shape[:2]
+    reg = np.concatenate([img[int(h * .50):int(h * .62), int(w * .30):int(w * .45)].reshape(-1, 3),
+                          img[int(h * .50):int(h * .62), int(w * .58):int(w * .78)].reshape(-1, 3)])
+    return float(reg.max(1).mean())
+
+
+def light_gain(name, light):
+    ref = LIGHT_REF.get(name)
+    if not ref or light < 35:                      # จอดำ/โหลด: ไม่ปรับ
+        return 1.0
+    return max(LIGHT_GAIN_CLAMP[0], min(LIGHT_GAIN_CLAMP[1], light / ref))
+
+
+def rock_mask(img, names, profiles, adapt=True):
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
     H, S, V = hsv[..., 0], hsv[..., 1], hsv[..., 2]
     out = np.zeros(H.shape, np.uint8)
+    light = scene_light(img) if adapt else 0.0
     for n in names:
         p = profiles.get(n)
         if not p:
@@ -723,14 +746,17 @@ def rock_mask(img, names, profiles):
         if not p.get("any_hue"):
             for h0, h1 in p["hue"]:
                 hm |= (H >= h0) & (H <= h1)
-        m = hm & (S >= p["s"][0]) & (S <= p["s"][1]) & (V >= p["v"][0]) & (V <= p["v"][1])
+        g = light_gain(n, light) if adapt else 1.0
+        v0, v1 = p["v"][0] * g, p["v"][1] * g          # แสงสว่าง/มืดกว่าปกติ -> เลื่อนช่วงความสว่างตาม
+        m = hm & (S >= p["s"][0]) & (S <= p["s"][1]) & (V >= v0) & (V <= v1)
         out |= m.astype(np.uint8) * 255
     return out
 
 
 def rock_rank(r):
-    """คะแนนเลือกหินล็อก (ต่ำ=ดี): หินใหญ่ในภาพ = อยู่ใกล้ ให้ดีกว่าก้อนเล็กที่อยู่ไกลแม้ระยะพิกเซลใกล้เคียงกัน"""
-    return float(r["dist"]) / (0.6 + math.sqrt(max(1.0, float(r.get("area", 1)))) / 150.0)
+    """คะแนนเลือกหินล็อก (ต่ำ=ดี): เลือก "ใกล้ตัวละครที่สุด" เสมอ (ระยะบนพื้นโดยประมาณ gdist)
+    ไม่เอาขนาดหินมาชั่ง (ของเดิมให้หินใหญ่ไกลชนะก้อนเล็กที่ใกล้กว่า) ขนาดใช้ตัดสินแค่ตอนระยะเท่ากันเป๊ะ"""
+    return float(r.get("gdist", r["dist"])) - min(9.0, float(r.get("area", 0)) / 10000.0)
 
 
 def find_rocks(fr, names, profiles):
@@ -764,10 +790,32 @@ def find_rocks(fr, names, profiles):
         base = (x + w // 2, y + h)
         if base[1] < ROCK_MIN_Y * fr.sy:
             continue
+        dx, dy = base[0] - feet[0], base[1] - feet[1]
+        gd = float(math.hypot(dx, dy * ROCK_DY_WEIGHT))        # ระยะบนพื้นโดยประมาณ (ถ่วงแนวตั้ง)
         rocks.append({"base": base, "bbox": (x, y, w, h), "area": a,
-                      "dist": float(math.hypot(base[0] - feet[0], base[1] - feet[1]))})
-    rocks.sort(key=lambda r: r["dist"])
+                      "dist": float(math.hypot(dx, dy)), "gdist": gd, "gref": gd / max(0.01, fr.sy)})
+    rocks.sort(key=rock_rank)
     return rocks, m
+
+
+def find_rocks_adaptive(fr, names, profiles):
+    """-> (หินเรียงใกล้->ไกล, มาสก์, โปรไฟล์ที่ใช้)
+    แสงฉากจริง (visual_period) เชื่อถือกว่านาฬิกา OCR ช่วงรอยต่อ: ถ้าแสงฉากอยู่นอกโปรไฟล์ที่นาฬิกาบอก
+    ลองโปรไฟล์ตามแสงฉากก่อน (เจอหิน >=1 ใช้เลย) ไม่เจอค่อยกลับมาใช้ตามนาฬิกา
+    ถ้าแสงฉากอยู่ในโปรไฟล์ของนาฬิกาอยู่แล้ว ใช้ตามนาฬิกา ไม่เจอจึงลองช่วงข้างเคียง (dawn)"""
+    vis = visual_period(fr.img)
+    names = list(names)
+    if vis in names:
+        order = [names] + ([["dawn"]] if "dawn" not in names else [])
+    else:
+        order = [[vis], names]
+    last = ([], None, names)
+    for grp in order:
+        rocks, m = find_rocks(fr, grp, profiles)
+        if rocks:
+            return rocks, m, grp
+        last = (rocks, m, grp)
+    return last
 
 
 # =============================================================================
@@ -1976,11 +2024,20 @@ class Nav:
         return fr
 
     def read(self, tries=4):
+        """อ่านพิกัด (โหวต 3 ภาพ) กรองค่ากระโดดผิดปกติ: ถ้าอ่านได้ค่าใหม่ที่ไกลจากค่าก่อน แต่สองรอบติดกันตรงกันเอง
+        = ตัวละครวาร์ป/ค่าอ้างอิงเดิมผิด -> ยอมรับค่าใหม่ (ของเดิมจะปฏิเสธไปเรื่อยๆ จนอ่านไม่ได้)"""
+        cand = None
         for _ in range(tries):
             c = vote_coords([read_coords_once(self.grab()) for _ in range(3)])
             if c and (self.last is None or math.hypot(c[0] - self.last[0], c[1] - self.last[1]) <= COORD_MAX_JUMP):
                 self.last = c
                 return c
+            if c and cand and math.hypot(c[0] - cand[0], c[1] - cand[1]) <= 6:
+                log(f"[พิกัด] ค่าใหม่ {c} ไกลจากเดิม {self.last} แต่อ่านซ้ำตรงกัน -> ยอมรับ (วาร์ป/ค่าเดิมผิด)")
+                self.last = c
+                set_coord_ref(c)
+                return c
+            cand = c or cand
             nap(0.4)
         return None
 
@@ -2019,11 +2076,22 @@ class Nav:
         self.speed = ((nf + nr) / 2.0) / CAL_MS
         return True
 
+    def unstick(self, d):
+        """ติดสิ่งกีดขวาง: ถอยนิดหน่อย แล้วเดินเฉียงไปทางข้าง (สุ่มซ้าย/ขวา) ก่อนลองเดินเข้าเป้าใหม่"""
+        self.stuck_events = getattr(self, "stuck_events", 0) + 1
+        side = random.choice((-1, 1))
+        log(f"[พิกัด] ติด -> ถอยแล้วเลี่ยง{'ขวา' if side > 0 else 'ซ้าย'} (ครั้งที่ {self.stuck_events})")
+        self.dev.joystick(0, 1, 350)
+        self.dev.joystick(side, -0.3, 900)
+        self.dev.joystick(0, -1, 700)
+
     def goto(self, target, tol, label):
-        """เดินไปใกล้พิกัด target -> True เมื่อถึง"""
+        """เดินไปใกล้พิกัด target -> True เมื่อถึง
+        เรียนรู้ความเร็วจริงจากทุกก้าว (EMA) / จับอาการติด (ขยับน้อยกว่าที่ควรมาก) แล้วหลบ / ใกล้เป้าเดินสั้นลงกันเลย"""
         log(f"[พิกัด] เดินไป{label} {target}")
-        bad = 0
+        bad = stuck = 0
         best = None
+        prev = None                                  # (พิกัดก่อนก้าว, ms ที่สั่ง)
         for step in range(GOTO_MAX_STEPS):
             pos = self.read_stable()
             if not pos:
@@ -2031,6 +2099,17 @@ class Nav:
                 return False
             d = (target[0] - pos[0], target[1] - pos[1])
             dist = math.hypot(*d)
+            if prev is not None and self.speed:
+                moved = math.hypot(pos[0] - prev[0][0], pos[1] - prev[0][1])
+                exp = self.speed * prev[1]
+                if prev[1] >= 400 and exp > 1:
+                    ratio = moved / exp
+                    if ratio < 0.2:
+                        stuck += 1
+                    else:
+                        stuck = 0
+                        if 0.4 <= ratio <= 1.8:
+                            self.speed = 0.7 * self.speed + 0.3 * (moved / prev[1])    # ปรับความเร็วตามจริง
             log(f"[พิกัด] ก้าว {step + 1}: ตอนนี้ {pos} -> เป้า {target} ห่าง {dist:.1f}")
             if dist <= tol:
                 log(f"[พิกัด] ถึง{label}แล้ว {pos}")
@@ -2038,12 +2117,19 @@ class Nav:
             if self.M is None and not self.calibrate():
                 self.dev.joystick(random.uniform(-1, 1), random.uniform(-1, 1), 700)   # ขยับหนีที่ติดแล้วลองใหม่
                 continue
+            if stuck >= 2:
+                self.unstick(d)
+                stuck = 0
+                prev = None
+                continue
             (f, r) = self.M
             det = f[0] * r[1] - r[0] * f[1]
             a = (d[0] * r[1] - r[0] * d[1]) / det           # ส่วนที่ต้องเดินหน้า
             b = (f[0] * d[1] - d[0] * f[1]) / det           # ส่วนที่ต้องเดินขวา
-            ms = int(min(1800, max(350, 0.8 * dist / max(self.speed, 1e-6))))
+            gain = 0.8 if dist > 4 * tol else 0.6           # ใกล้เป้าเดินสั้นลง ไม่เลยเป้า
+            ms = int(min(1800, max(250, gain * dist / max(self.speed, 1e-6))))
             self.dev.joystick(b, -a, ms)
+            prev = (pos, ms)
             if best is not None and dist >= best - 0.5:
                 bad += 1
                 if bad >= 3:
@@ -2241,6 +2327,17 @@ class RockLoop:
             nap(1.0)
         self.fail_stop(why, fr)
 
+    def rocks_in(self, fr):
+        """หินในเฟรม (ตามโปรไฟล์ของนาฬิกา ถ้าไม่เจอลองตามแสงฉากจริง) -> (หิน, มาสก์) จำโปรไฟล์ที่ได้ผลล่าสุดไว้แสดง/ดีบัก"""
+        rocks, m, grp = find_rocks_adaptive(fr, self.names, self.profiles)
+        if rocks and grp != self.names:
+            if grp != getattr(self, "_alt_shown", None):
+                self._alt_shown = grp
+                ui(f"🎨 นาฬิกาบอก {self.names} แต่ไม่เจอหิน → ใช้สีตามแสงฉาก {grp}")
+        elif rocks:
+            self._alt_shown = None
+        return rocks, m
+
     def blacklisted(self, rock):
         now = time.time()
         self.black = [(p, e) for p, e in self.black if e > now]
@@ -2311,33 +2408,59 @@ class RockLoop:
 
     def _rocks_now(self):
         fr = self.frame()
-        rocks, _ = find_rocks(fr, self.names, self.profiles)
+        rocks, _ = self.rocks_in(fr)
         return sorted((r for r in rocks if not self.blacklisted(r)), key=rock_rank)
 
     def scan360(self):
-        """หมุนรอบตัวแบ่ง CAM_SCAN_SLICES ช่วง: เช็กภาพ -> หมุนซ้าย -> เช็กภาพ ... เจอหิน (ยืนยันซ้ำ 2 เฟรม) = คืนก้อนที่ใกล้สุด"""
+        """หมุนรอบตัวแบ่ง CAM_SCAN_SLICES ช่วง: เช็กภาพ -> หมุนซ้าย -> เช็กภาพ ...
+        เจอหิน (ยืนยันซ้ำ 2 เฟรม): ถ้าใกล้พอ (<= SCAN_STOP_NEAR) ล็อกเลย
+        ถ้ายังไกล และ SCAN_FULL_NEAREST เปิดอยู่ -> หมุนต่อให้ครบรอบ จำช่วงที่เจอหินใกล้สุด แล้วหมุนย้อนกลับไปล็อกก้อนนั้น"""
         n = CAM_SCAN_SLICES if self.cam.ok else 1
+        best = None                                           # (gref, ช่วงที่เจอ k, หิน)
         for k in range(n):
             rocks = self._rocks_now()
             if rocks:
                 again = self._rocks_now()                    # กันเห็นผิดเฟรมเดียว
                 hit = [r for r in again if math.hypot(r["base"][0] - rocks[0]["base"][0], r["base"][1] - rocks[0]["base"][1]) < 120]
                 if hit:
-                    ui(f"🪨 เจอหิน {len(again)} ก้อน (ช่วง {k + 1}/{n})")
-                    log(f"[หา] ใกล้สุดฐาน={hit[0]['base']}")
-                    return hit[0]
-                log("[หา] เห็นหินเฟรมเดียว ไม่ยืนยัน -> ข้าม")
+                    r0 = hit[0]
+                    g = float(r0.get("gref", r0["dist"]))
+                    ui(f"🪨 เจอหิน {len(again)} ก้อน (ช่วง {k + 1}/{n}) ใกล้สุดห่าง {g:.0f}")
+                    log(f"[หา] ใกล้สุดฐาน={r0['base']} gref={g:.0f}")
+                    if best is None or g < best[0]:
+                        best = (g, k, r0)
+                    if not SCAN_FULL_NEAREST or n == 1 or g <= SCAN_STOP_NEAR:
+                        return r0                              # ใกล้พออยู่แล้ว (หรือปิดโหมดหมุนครบรอบ)
+                else:
+                    log("[หา] เห็นหินเฟรมเดียว ไม่ยืนยัน -> ข้าม")
             if k < n - 1:
-                ui(f"🔄 ไม่เจอ หมุนซ้าย {k + 1}/{n}  (ช่วงละ {360 // n}°)")
+                ui(f"🔄 {'หมุนต่อหาก้อนที่ใกล้กว่า' if best else 'ไม่เจอ หมุนซ้าย'} {k + 1}/{n}  (ช่วงละ {360 // n}°)")
                 self.cam.turn_left_blind(CAM_SCAN_SHIFT)
                 nap(0.3)
+        if best is None:
+            return None
+        g, bk, r0 = best
+        if bk == n - 1:
+            return r0                                        # ก้อนที่ใกล้สุดอยู่ช่วงสุดท้าย = หันอยู่ทางนั้นแล้ว
+        turns = bk + 1                                       # จากช่วงสุดท้ายหมุนซ้ายต่อให้ครบรอบ แล้วไปอีก bk ช่วง
+        ui(f"↩️ ก้อนใกล้สุดอยู่ช่วง {bk + 1}/{n} (ห่าง {g:.0f}) → หมุนกลับไปหา")
+        for _ in range(turns):
+            self.cam.turn_left_blind(CAM_SCAN_SHIFT)
+            nap(0.3)
+        for _ in range(2):                                   # ยืนยันว่าเห็นก้อนนั้นจริง (เดดเร็กโคนิงอาจคลาดเล็กน้อย)
+            rocks = self._rocks_now()
+            if rocks:
+                log(f"[หา] หมุนกลับมาแล้ว เห็น {len(rocks)} ก้อน ใกล้สุด gref={rocks[0].get('gref', 0):.0f}")
+                return rocks[0]
+            nap(0.3)
+        log("[หา] หมุนกลับมาแล้วไม่เห็นหิน (กล้องคลาด) -> หาใหม่")
         return None
 
     def nearby_target(self):
         """หลังตี+เก็บเสร็จ: มีหินอยู่ใกล้ตัวไหม -> คืนก้อนที่ใกล้สุด (ล็อกแล้วหันตรงตามขั้นตอน) ไม่มี = None"""
         fr = self.frame()
         feet = fr.A("char_feet")
-        rocks, _ = find_rocks(fr, self.names, self.profiles)
+        rocks, _ = self.rocks_in(fr)
         rocks = [r for r in rocks if not self.blacklisted(r) and math.hypot(r["base"][0] - feet[0], r["base"][1] - feet[1]) <= NEARBY_DIST * fr.sy]
         if not rocks:
             return None
@@ -2355,10 +2478,10 @@ class RockLoop:
             total += sh
             fr = self.frame()
             feet = fr.A("char_feet")
-            rr, _ = find_rocks(fr, self.names, self.profiles)
+            rr, _ = self.rocks_in(fr)
             for r in rr:
                 if not self.blacklisted(r):
-                    seen.append((math.hypot(r["base"][0] - feet[0], r["base"][1] - feet[1]), r["base"][0] - total, r["base"][1]))
+                    seen.append((float(r.get("gdist", math.hypot(r["base"][0] - feet[0], r["base"][1] - feet[1]))), r["base"][0] - total, r["base"][1]))
             if abs(sh) < 3:
                 break
         for _ in range(8):                                       # หมุนกลับเส้นตรงเดิม
@@ -2372,7 +2495,7 @@ class RockLoop:
         seen.sort(key=lambda t: t[0])
         dist, ex, ey = seen[0]
         fr = self.frame()
-        rr, _ = find_rocks(fr, self.names, self.profiles)
+        rr, _ = self.rocks_in(fr)
         cand = sorted((r for r in rr if not self.blacklisted(r) and math.hypot(r["base"][0] - ex, r["base"][1] - ey) < 2.0 * LOCK_RADIUS * fr.sx),
                       key=lambda r: math.hypot(r["base"][0] - ex, r["base"][1] - ey))
         return cand[0] if cand else None
@@ -2436,7 +2559,7 @@ class RockLoop:
             total += sh or 0.0
             fr = self.frame()
             feet = fr.A("char_feet")
-            rr, _ = find_rocks(fr, self.names, self.profiles)
+            rr, _ = self.rocks_in(fr)
             close = [r for r in rr if math.hypot(r["base"][0] - feet[0], r["base"][1] - feet[1]) <= NEAR_TRUST_DIST * fr.sy]
             np_ = self.near_pixels(fr)
             log(f"[ส่าย] ก้าว {i + 1}: หินใกล้ {len(close)} พิกเซลหิน {np_:.0f}")
@@ -2487,7 +2610,7 @@ class RockLoop:
                 total += sh
                 last = (last[0] + sh, last[1])
                 f2 = self.frame()
-                rr, _ = find_rocks(f2, self.names, self.profiles)
+                rr, _ = self.rocks_in(f2)
                 near = sorted((r for r in rr if not self.blacklisted(r) and math.hypot(r["base"][0] - last[0], r["base"][1] - last[1]) < 1.3 * LOCK_RADIUS * f2.sx),
                               key=lambda r: math.hypot(r["base"][0] - last[0], r["base"][1] - last[1]))
                 if not near:
@@ -2506,7 +2629,7 @@ class RockLoop:
                 ui(f"↩ หินด้าน{side}ไม่ใกล้กว่า ({fd:.0f} vs {dist:.0f}) หมุนกลับ")
             self._turn_back(total)
             fr = self.frame()
-            rocks, _ = find_rocks(fr, self.names, self.profiles)
+            rocks, _ = self.rocks_in(fr)
         return None
 
     def unstick(self, n, off):
@@ -2547,7 +2670,7 @@ class RockLoop:
                 sh = cmd * 0.8
             exp = (tgt["base"][0] + sh, tgt["base"][1])
             fr = self.frame()
-            rr, _ = find_rocks(fr, self.names, self.profiles)
+            rr, _ = self.rocks_in(fr)
             cand = sorted((r for r in rr if not self.blacklisted(r) and math.hypot(r["base"][0] - exp[0], r["base"][1] - exp[1]) < 2.0 * LOCK_RADIUS * fr.sx),
                           key=lambda r: math.hypot(r["base"][0] - exp[0], r["base"][1] - exp[1]))
             if not cand:
@@ -2576,7 +2699,7 @@ class RockLoop:
             if step >= 1 and self.near_pixels(fr) >= NEAR_PIX and (no_prog >= 2 or stalls >= 1 or (last_dist is not None and last_dist <= NEAR_TRUST_DIST * fr.sy)):
                 ui("📍 ชิดหินแล้ว (หินบังตัว/เดินไม่ไป) → กดตี")      # ตัวละครชิดหินก้อนหน้า (อาจไม่ใช่ก้อนที่ล็อก) ก็ตีก้อนนั้นเลย
                 return self._arrived(fr)
-            rocks, _ = find_rocks(fr, self.names, self.profiles)
+            rocks, _ = self.rocks_in(fr)
             rocks = [r for r in rocks if not self.blacklisted(r)]
             rad = LOCK_RADIUS * fr.sx * (1.7 if (walked_now or diag_walked) else 1.0)      # เพิ่งเดิน: หินขยับในภาพมาก ขยายรัศมีหา กันเสียเป้า
             diag_walked = False
@@ -2746,7 +2869,7 @@ class RockLoop:
                 log(f"[ตี] ชื่อที่อ่านได้ '{name}' -> {v}")
                 return v
             log(f"[ตี] ยังไม่โดนเป้า ({t + 1}/{ENGAGE_TRIES}) -> ขยับเข้าใกล้อีกนิด")
-            rocks, _ = find_rocks(fr, self.names, self.profiles)
+            rocks, _ = self.rocks_in(fr)
             rocks = [r for r in rocks if not self.blacklisted(r)]
             if t == 2 and not probed and self.cam.ok:               # ตีไม่โดนมา 2 ครั้ง: หันกล้องยาวๆ วัดหิน แล้วกลับเส้นตรง
                 probed = True
