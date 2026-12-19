@@ -2311,6 +2311,7 @@ class RockLoop:
         self._tkey, self._tui = None, 0.0
         self._nosword = self._nocoord = 0
         self._tcoord = time.time()
+        self._start_t = time.time()
         self.stats = {"ตีสำเร็จ": 0, "เก็บ": 0, "กลับบ้านสำเร็จ": 0, "รอบ": 0}
 
     # ---------------------------------------------------------------- พื้นฐาน
@@ -2357,6 +2358,11 @@ class RockLoop:
             self._nosword += 1
             log(f"[ยาม] ไม่เห็นปุ่มตี {self._nosword}/{GUARD_SWORD_FAILS} (คะแนน {sc:.2f})")
             if self._nosword >= GUARD_SWORD_FAILS:
+                if time.time() - getattr(self, "_start_t", time.time()) < 150 and not self.stats.get("ตีสำเร็จ"):
+                    if self._nosword % 4 == 0:
+                        ui("⏳ ยังไม่เห็นปุ่มตี (เกมกำลังโหลด?) รอต่อ...")
+                    nap(3.0)
+                    return                                    # ช่วงเริ่มรัน: เกมอาจกำลังโหลด/รีสตาร์ต รอได้ถึง 2.5 นาที
                 self.fail_stop("ไม่เห็นปุ่มตี", fr)
         now = time.time()
         if now - self._tcoord >= GUARD_COORD_EVERY:
