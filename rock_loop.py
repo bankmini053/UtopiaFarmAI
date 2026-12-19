@@ -3111,6 +3111,9 @@ class RockLoop:
                 if find_hand(fr) or (last_hp is not None and last_hp <= 0.25):
                     ui("⛏ เลือดหมดแล้ว")
                     return "empty"
+                if last_hp is not None and unread >= 1:      # เคยอ่านเลือดได้ แล้วอ่านได้ 0 ติดกันหลายรอบ (แถบว่างเปล่า) = แร่แตกแล้ว ไปเก็บ ไม่เดินหนี
+                    ui("⛏ แถบเลือดว่าง (0%) ติดกัน = แร่แตกแล้ว ไปเก็บของ")
+                    return "empty"
                 unread += 1                                  # เลือดเหลือเยอะ (หรือยังไม่เคยอ่านได้) แต่อ่านได้ 0 = อ่านเลือดไม่ได้ ตีต่อ ไม่เหมาว่าหมด
                 log(f"[ตี] อ่านเลือดได้ 0 แต่ยังไม่เห็นรูปมือ/เลือดก่อนหน้า {0 if last_hp is None else last_hp * 100:.0f}% ({unread}/{3 if last_hp is None else 8})")
                 if unread >= (3 if last_hp is None else 8):      # ไม่เคยอ่านเลือดได้เลย (มักไม่ใช่เป้าที่ตีได้ เช่น Stone Mine) เลิกเร็ว
