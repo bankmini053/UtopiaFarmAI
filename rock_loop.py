@@ -3536,6 +3536,8 @@ class RockLoop:
     def repair_pickaxe(self):
         """ขวานแดง: กดช่องขวาน -> รอหน้าต่างซ่อมขึ้น -> กด Fix -> รอ -> กด Equip Now (ตำแหน่งปุ่มเดียวกัน) -> ปิดถ้ายังค้าง"""
         d = self.dev
+        if time.time() < getattr(self, "_low_skip_until", 0) and pickaxe_state(self.frame(guard=False, fast=True)) == "low":
+            return False
         for attempt in range(REPAIR_MAX_FAILS):
             ui(f"🔧 ขวานแดง ซ่อม ({attempt + 1}/{REPAIR_MAX_FAILS})")
             fr = self.frame(guard=False, fast=True)
@@ -3569,6 +3571,11 @@ class RockLoop:
             if pickaxe_state(fr) not in ("broken", "low", "empty"):
                 ui("🔧 ซ่อมขวานแล้ว")
                 return True
+        st_now = pickaxe_state(self.frame(guard=False, fast=True))
+        if st_now == "low":                                      # แค่ส้ม ยังไม่พัง เกมไม่เปิดหน้าซ่อม -> ตีต่อ ไม่ต้องหยุด
+            ui("🔧 ขวานแค่ส้ม ยังซ่อมไม่ได้ → ตีต่อไปก่อน")
+            self._low_skip_until = time.time() + 90
+            return False
         raise Stop("ซ่อมขวานไม่สำเร็จ (ไม้ไม่พอ?)")
 
     def leave(self, rock, why):
