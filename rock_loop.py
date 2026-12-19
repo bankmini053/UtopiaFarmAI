@@ -2219,6 +2219,24 @@ def save_live(img):
         pass
 
 
+def save_event(tag, fr, keep=30):
+    """เก็บภาพจอตอนเกิดปัญหา -> debug/events/<วัน>_<เวลา>_<tag>.jpg (เก็บล่าสุด keep ภาพ) ให้ส่งขึ้น GitHub ดูย้อนหลังได้โดยไม่ต้องรอ"""
+    try:
+        img = getattr(fr, "img", None)
+        if img is None:
+            return
+        d = os.path.join(DEBUG_DIR, "events")
+        os.makedirs(d, exist_ok=True)
+        h, w = img.shape[:2]
+        if w > 720:
+            img = cv2.resize(img, (720, int(h * 720 / w)), interpolation=cv2.INTER_AREA)
+        cv2.imwrite(os.path.join(d, time.strftime("%d_%H%M%S") + "_" + tag + ".jpg"), img, [cv2.IMWRITE_JPEG_QUALITY, 65])
+        for f in sorted(glob.glob(os.path.join(d, "*.jpg")), key=os.path.getmtime)[:-keep]:
+            os.remove(f)
+    except Exception:
+        pass
+
+
 def start_viewer(port):
     """เว็บดูสดเล็กๆ: เปิด http://127.0.0.1:PORT ในเบราว์เซอร์ จะเห็น debug/live.jpg รีเฟรชทุกวินาที"""
     import http.server
@@ -2770,6 +2788,7 @@ class RockLoop:
                 # เดินเข้าใกล้จนก้อนเดิมหายจากภาพ (เข้าเขตตัวละคร/UI) แล้วระบบเห็นก้อนอื่นที่ไกลกว่ามาก: ไม่เดินหนีไปก้อนอื่น ตีก้อนที่ชิดตัวเลย
                 log(f"[เดิน] ระยะกระโดด {prev_seen:.0f}->{dist:.0f} หลังเดินเข้าหา = ก้อนเดิมหายตอนใกล้")
                 ui("📍 ก้อนเดิมหายตอนชิดตัว → ถือว่าถึงแล้ว ลองกดตี")
+                save_event("arrived", fr)
                 return self._arrived(fr)
             prev_seen = dist
             lost, last = 0, tgt["base"]
@@ -2906,6 +2925,7 @@ class RockLoop:
                 log(f"[ตี] ชื่อที่อ่านได้ '{name}' -> {v}")
                 return v
             log(f"[ตี] ยังไม่โดนเป้า ({t + 1}/{ENGAGE_TRIES}) -> ขยับเข้าใกล้อีกนิด")
+            save_event(f"miss{t + 1}", fr)
             rocks, _ = self.rocks_in(fr)
             rocks = [r for r in rocks if not self.blacklisted(r)]
             if t == 4 and not probed and self.cam.ok:               # ตีไม่โดนมา 4 ครั้ง (เดิน 2 ครั้ง ดันเข้าอีกหลายรอบก่อน): หันกล้องยาวๆ วัดหิน แล้วกลับเส้นตรง
@@ -3062,6 +3082,7 @@ class RockLoop:
                 stale = 0
                 if nudges > 3:
                     ui("⚠️ ตีแล้วเลือดไม่ลด")
+                    save_event("hp_stuck", fr)
                     return "stuck"
                 if pickaxe_state(fr) == "broken":
                     self.repair_pickaxe()
