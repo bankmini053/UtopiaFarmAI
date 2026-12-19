@@ -75,10 +75,13 @@ ANCHORS = {
     "camera_start":  (929, 360),    # จุดเริ่มลากกล้อง (เท่ากับที่ลากจริง)
     "pickaxe_slot":  (370, 676),    # ช่องของที่ 1 = ที่ขุด (กดตอนขวานแดง = เปิดหน้าซ่อม)
     "repair_btn":    (605, 513),    # ปุ่ม Fix (ซ่อมเสร็จจะเปลี่ยนเป็น Equip Now ตำแหน่งเดิม)
+    "food_slot":     (581, 676),    # ช่องของที่ 4 บนแถบไอเทม = อาหาร (กด 1 ครั้งตอนหลอดอาหาร/น้ำเหลือ 0)
     "repair_close":  (808, 172),    # ปุ่ม X ปิดหน้าซ่อม
 }
 ROI = {                              # (x1, y1, x2, y2)
     "clock":      (0, 4, 64, 32),
+    "food_bar":   (111, 66, 290, 72),     # หลอดอาหาร (ไอคอนส้ม) มุมซ้ายบน: ขาว = มี
+    "water_bar":  (111, 93, 290, 99),     # หลอดน้ำ (ไอคอนฟ้า)
     "durability": (335, 698, 405, 712),   # แถบความทนทานใต้ไอคอนที่ขุด (แดง = ขวานพัง)
     "bag_ring":   (968, 636, 1046, 712),  # วงแหวนรอบไอคอนกระเป๋า
     "target_bar": (240, 0, 970, 110),     # แถบชื่อ+เลือดเป้าหมายกลางบน
@@ -145,6 +148,10 @@ HAND_TPL_B64 = "iVBORw0KGgoAAAANSUhEUgAAAB4AAAAhCAAAAADrd0QGAAAAoElEQVQoFXXBiYGb
 HAND_TPL2_B64 = "iVBORw0KGgoAAAANSUhEUgAAACAAAAAdCAAAAADu9TFbAAAAkklEQVQoFXXBgWGDMAADMPn/oz0CJM0KlWJo/JISKt5FCRWvQgkVp4pNUEKFOsQmDiVU1BAfMVSoJZY4ldQSS1xqF0vcahdTTLWJKabaxBRTbWKKpT5iiqU2cQslDrWJW1BC/ROXONSbGGKoV0Gc6ofEpX6IW70IMdVTiC+1CfGtliAe6hSneKghLvFUxC1eNJY/cZwpHVTDrZQAAAAASUVORK5CYII="   # มือตอนกลางคืน (จางกว่า)
 HAND_LOOT_POS = (531, 365)     # รูปมือลอยตำแหน่งนี้เสมอ (เทียบตัวละคร) ใช้กดสำรองเมื่อตรวจไม่เจอ
 ATTACK_TRY_DIST = 0           # (เดิม) ระยะจากเส้นตัวละคร ปิดไว้ ใช้ ARRIVE_T แทน
+EAT_ENABLED = True            # หลอดอาหารหรือน้ำเหลือ 0 -> กดช่องอาหาร (food_slot) 1 ครั้ง
+EAT_EMPTY_FILL = 0.04         # สัดส่วนแถบขาวที่ถือว่า "หมด"
+EAT_COOLDOWN = 25.0           # กินแล้วรออย่างน้อยกี่วินาทีก่อนเช็กใหม่
+EAT_CHECK_EVERY = 6.0         # เช็กหลอดทุกกี่วินาที
 SLOT1_AT_HP = 0.0            # เลือดเป้าเหลือไม่เกินนี้: กดช่อง 1 (ขวาน) 1 ครั้งแบบช้าๆ แล้วตีปกติต่อ (0 = ปิด)
 REACH_LEVELS = (0.15,)          # ตีได้เฉพาะระดับ 'ชิดเท้า' (ฐานหินอยู่ ~15% จากเท้าตามแนวเท้า->หัว) ระดับหัว/กลางตีไม่โดน เดินเข้าอย่างเดียว
 ARRIVE_T = 0.30               # ถึงระดับนี้ (ฐานหินห่างเท้าไม่เกิน 30% ของตัวละคร) ถึงหยุดเดินแล้วกดตี
@@ -1481,6 +1488,16 @@ def find_hand(fr):
         if iou >= 0.70 and sat <= 22 and (best is None or iou > best[0]):
             best = (iou, x1 + x + w // 2, y1 + y + h // 2)
     return (best[1], best[2]) if best else None
+
+
+def bar_fill(fr, name):
+    """สัดส่วนแถบขาวของหลอด (0..1): นับคอลัมน์ที่มีพิกเซลขาวสว่าง"""
+    roi = fr.crop(name)
+    if roi.size == 0:
+        return None
+    hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
+    white = (hsv[..., 2] > 185) & (hsv[..., 1] < 70)
+    return float((white.mean(axis=0) > 0.5).mean())
 
 
 def repair_dialog_open(fr):
@@ -3015,6 +3032,7 @@ class RockLoop:
                 ui(f"😮‍💨 เหนื่อย พัก {TIRED_REST_SEC}วิ")
                 nap(TIRED_REST_SEC)
                 continue
+            self.eat_if_hungry(fr)
             if pickaxe_state(fr) == "broken":                     # ขวานแดงระหว่างตี: ยืนยันอีกรอบ แล้วซ่อมทันที (ซ่อมเสร็จตีต่อได้เลย ไม่ต้องกดช่องขวานอีก)
                 nap(0.3)
                 fr = self.frame(fast=True)
@@ -3166,6 +3184,35 @@ class RockLoop:
                 pass
         return got
 
+    def eat_if_hungry(self, fr=None, force=False):
+        """หลอดอาหารหรือน้ำเหลือ 0 -> กดช่องอาหาร 1 ครั้ง (ไม่ถี่เกินไป)"""
+        if not EAT_ENABLED:
+            return False
+        now = time.time()
+        if not force and now - getattr(self, "_eat_chk", 0) < EAT_CHECK_EVERY:
+            return False
+        self._eat_chk = now
+        if now - getattr(self, "_eat_at", 0) < EAT_COOLDOWN:
+            return False
+        fr = fr or self.frame(guard=False, fast=True)
+        f, w = bar_fill(fr, "food_bar"), bar_fill(fr, "water_bar")
+        if f is None or w is None:
+            return False
+        if f > EAT_EMPTY_FILL and w > EAT_EMPTY_FILL:
+            return False
+        self._eat_at = now
+        ui(f"🍲 {'หิว' if f <= EAT_EMPTY_FILL else ''}{'/' if f <= EAT_EMPTY_FILL and w <= EAT_EMPTY_FILL else ''}{'กระหาย' if w <= EAT_EMPTY_FILL else ''} (อาหาร {f * 100:.0f}% น้ำ {w * 100:.0f}%) → กดช่องอาหาร 1 ครั้ง")
+        self.dev.tap(*fr.A("food_slot"))
+        nap(1.2)
+        fr2 = self.frame(guard=False, fast=True)
+        f2, w2 = bar_fill(fr2, "food_bar"), bar_fill(fr2, "water_bar")
+        if f2 is not None and w2 is not None and f2 <= EAT_EMPTY_FILL and w2 <= EAT_EMPTY_FILL:
+            ui("⚠️ กดช่องอาหารแล้วหลอดยังหมด (อาหารหมด/ผิดช่อง?) จะลองใหม่ใน 2 นาที")
+            self._eat_at = time.time() + 95
+        else:
+            ui(f"🍲 กินแล้ว (อาหาร {f2 * 100:.0f}% น้ำ {w2 * 100:.0f}%)" if f2 is not None else "🍲 กินแล้ว")
+        return True
+
     def repair_pickaxe(self):
         """ขวานแดง: กดช่องขวาน -> รอหน้าต่างซ่อมขึ้น -> กด Fix -> รอ -> กด Equip Now (ตำแหน่งปุ่มเดียวกัน) -> ปิดถ้ายังค้าง"""
         d = self.dev
@@ -3213,6 +3260,7 @@ class RockLoop:
         self.black.append((rock["base"], time.time() + BLACKLIST_SEC))
 
     def mine_one(self):
+        self.eat_if_hungry(force=True)
         if pickaxe_state(self.frame(guard=False, fast=True)) == "broken":
             self.repair_pickaxe()
         for k in range(ROCK_TRIES_PER_ROUND):
