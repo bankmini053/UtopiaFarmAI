@@ -1,0 +1,25 @@
+{
+ "time": "2026-12-28 14:48:14",
+ "git": "3e61c516f Merge pull request #225 from bankmini053/bar1",
+ "running": {
+  "rec": {
+   "pid": 60102,
+   "up_s": 31053,
+   "args": [
+    "--max-min",
+    "600"
+   ]
+  },
+  "iron": {
+   "pid": 39713,
+   "up_s": 67277,
+   "args": [
+    "--pos",
+    "6408,13460"
+   ]
+  }
+ },
+ "last_cmd": null,
+ "last_result": "ok",
+ "agent_pid": 38847
+}

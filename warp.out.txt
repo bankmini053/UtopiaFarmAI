@@ -1,0 +1,6 @@
+
+⏹ หยุดได้: Ctrl+C / พิมพ์ q+Enter
+
+หรือหน้าต่างอื่น: python rock_loop.py stop
+
+===== 2026-12-26 23:27:26 start warp.py run =====
