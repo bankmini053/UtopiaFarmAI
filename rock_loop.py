@@ -1465,9 +1465,9 @@ def pickaxe_state(fr):
     green = int(((H >= 40) & (H <= 90) & (S > 130) & (V > 120)).sum())
     orange = int(((H >= 10) & (H <= 34) & (S > 130) & (V > 120)).sum())
     red = int((((H <= 9) | (H >= 171)) & (S > 130) & (V > 130)).sum())
+    _PICK_DBG[0] = (green, orange, red)
     if green >= 6 and green >= orange:
         return "ok"
-    _PICK_DBG[0] = (green, orange, red)
     if red >= 4:
         return "broken"
     if orange >= 5:
