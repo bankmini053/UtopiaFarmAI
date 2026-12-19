@@ -99,7 +99,7 @@ ROCK_MIN_Y = 150
 ROCK_DY_WEIGHT = 1.45         # "ใกล้สุด" = ใกล้ตัวละครจริงบนพื้น: ระยะแนวตั้งในภาพ 1px = พื้นไกลกว่าแนวนอน 1px (กล้องก้มมอง) จึงถ่วงน้ำหนักแนวตั้ง
 GO_SEARCH = False             # False = ตีเสร็จแล้วหมุนกล้องหาหินตรงที่ยืนเลย ไม่เดินกลับ "จุดมองหา" ตามพิกัด (เดินตามพิกัดช้ามากบนเครื่องคลาวด์) / True = เดินกลับจุดมองหาก่อน
 SCAN_FULL_NEAREST = True      # หมุนมองหาหิน: ถ้าก้อนแรกที่เจอยังไกล ให้หมุนครบรอบก่อน แล้วย้อนกลับไปหาก้อนที่ใกล้ที่สุดจริงๆ
-SCAN_STOP_NEAR = 520          # เจอหินที่ใกล้กว่านี้ (px อ้างอิง ถ่วงน้ำหนักแล้ว) = ใกล้พอ หยุดหมุนล็อกเลย ไม่ต้องหมุนครบรอบ
+SCAN_STOP_NEAR = 0            # เจอหินที่ใกล้กว่านี้ (px อ้างอิง ถ่วงน้ำหนักแล้ว) = ใกล้พอ หยุดหมุนล็อกเลย ไม่ต้องหมุนครบรอบ
 ROCK_V_FLOOR = 40
 
 # ช่วงเวลาในเกม (นาทีของวัน): เช้ามืด 05:20-06:20 / กลางวัน 06:20-19:50 / กลางคืน 19:50-05:20
@@ -217,6 +217,7 @@ CAM_DEFAULT_RATIO = -1.11         # อัตรากล้องเริ่�
 CAM_DRAG_MS = 380
 PROBE_SPAN = 390              # ตีไม่โดน: หันกล้องยาวๆ ไปทางข้างกี่ px ของฉาก เพื่อวัดว่าหินจริงอยู่ตรงไหน แล้วหมุนกลับเส้นตรงเดิม
 PROBE_STEP = 130
+NEARBY_FIRST = False          # ตีเสร็จแล้วอย่าเลือกหินในภาพทันที: หมุนกล้อง 360° ดูก่อนว่าก้อนไหนใกล้สุดแล้วค่อยเดิน
 NEARBY_DIST = 380             # หลังตีสำเร็จ+เก็บ: หินที่ห่างตัวไม่เกินนี้ (px อ้างอิง) = ล็อกก้อนใกล้ตัวก่อน ไม่หมุนหาใหม่
 SMOOTH_DRAG_MS = 650          # หมุนเข้าเส้น: ลากช้าๆ ทีละนิด (ฉากขยับครั้งละไม่เกิน ALIGN_STEP_CAP) แล้วอ่านภาพทุกครั้ง
 CAM_SWEEP_STEPS = 14          # กวาดซ้ายกี่ครั้งต่อ 1 รอบการมองหา
@@ -3079,8 +3080,8 @@ class RockLoop:
                 if find_hand(fr):
                     ui("🖐 แถบเป้าหาย + เห็นรูปมือ = หินแตกแล้ว ไปเก็บของ")
                     return "empty"
-                if last_hp is not None and last_hp <= 0.20:
-                    ui("⛏ แถบเป้าหาย (เลือดใกล้หมด) = หินแตกแล้ว")
+                if last_hp is not None and last_hp <= 0.35:
+                    ui("⛏ แถบเป้าหาย (เลือดใกล้หมด) = หินแตกแล้ว กดตำแหน่งรูปมือเก็บเลย")
                     return "gone"
                 lost += 1                                    # เลือดยังเหลือเยอะแต่แถบหาย: น่าจะอ่านพลาด ตีต่อก่อน
                 log(f"[ตี] แถบเป้าหายตอนเลือดเหลือ {0 if last_hp is None else last_hp * 100:.0f}% ({lost}/{BAR_LOST_RETRY})")
@@ -3288,7 +3289,7 @@ class RockLoop:
         if pickaxe_state(self.frame(guard=False, fast=True)) == "broken":
             self.repair_pickaxe()
         for k in range(ROCK_TRIES_PER_ROUND):
-            rock = self.nearby_target() if (k == 0 and self.stats["ตีสำเร็จ"] > 0 and self.cam.ok) else None
+            rock = self.nearby_target() if (NEARBY_FIRST and k == 0 and self.stats["ตีสำเร็จ"] > 0 and self.cam.ok) else None
             rock = rock or self.find_target()
             if rock is None:
                 return False
