@@ -184,6 +184,7 @@ ALIGN_MAX_TURNS = 14          # หมุนกล้องปรับเข้
 ALIGN_GAIN = 1.0             # หมุนทีละ 85% ของที่เยื้อง กันหมุนเลยเป้า
 VIZ = True                    # เซฟภาพ debug/live.jpg ขีดเส้นแดง/เขียวแสดงเป้าที่ล็อก (ปิดด้วย run --no-viz)
 NAME_TILT = True              # อ่านชื่อไม่ได้ -> ก้มกล้องลง 1 ระยะแล้วอ่านใหม่ แล้วเงยกลับที่เดิม
+DAY_TILT = True               # กลางวัน/เช้ามืด: ก้มกล้องลง 1 ระยะก่อนตี (แถบชื่อ/เลือดไม่จางไปกับท้องฟ้า) เงยกลับหลังตีเสร็จ
 NAME_TILT_PX = 140            # ระยะลากก้มกล้อง (px) ต่อ 1 ระยะ
 BAR_LOST_RETRY = 3            # แถบเป้าหายตอนเลือดยังเหลือเยอะ: ตีต่ออีกกี่ครั้งก่อนสรุปว่าหลุดเป้า
 LOST_NEAR_PIX = 3500          # หินหายตอนเข้าใกล้: ต้องมีสีหินรอบตัวอย่างน้อยเท่านี้ถึงนับว่า 'หินบังกล้อง' (ไม่งั้น = เห็นผิด)
@@ -3378,7 +3379,21 @@ class RockLoop:
                     log(f"[สีแร่] จำ H={self._cur_col[0]:.0f} S={self._cur_col[1]:.0f}")
                 ui("✅ ตีโดน ชื่อตรงแร่" if res == "ore" else "✅ ตีโดน (อ่านชื่อไม่ชัด)")
                 self.report_time("ตีสำเร็จ" if res == "ore" else "ตีสำเร็จ(ชื่อไม่ยืนยัน)")
-                end = self.chop_until_empty()
+                tilt_done = 0
+                if DAY_TILT and self.cam.ok and self.period != "night":
+                    ui("🎥 กลางวัน: ก้มกล้องลง ให้พื้นหลังแถบชื่อไม่จางไปกับท้องฟ้า")
+                    try:
+                        tilt_done = self.cam.tilt_down()
+                    except Exception as e:
+                        log(f"[กล้อง] ก้มกล้องพลาด {e}")
+                try:
+                    end = self.chop_until_empty()
+                finally:
+                    if tilt_done:
+                        try:
+                            self.cam.tilt_restore(tilt_done)
+                        except Exception as e:
+                            log(f"[กล้อง] เงยกลับพลาด {e}")
                 if end in ("empty", "gone"):
                     self.collect()
                     return True
