@@ -3031,6 +3031,9 @@ class RockLoop:
                 ui(f"🔁 เกมสลับเป้าเป็นก้อนใหม่ (เลือด {bar['hp'] * 100:.0f}%) ตีต่อ")
                 continue
             if not bar["engaged"]:
+                if find_hand(fr):
+                    ui("🖐 แถบเป้าหาย + เห็นรูปมือ = หินแตกแล้ว ไปเก็บของ")
+                    return "empty"
                 if last_hp is not None and last_hp <= 0.20:
                     ui("⛏ แถบเป้าหาย (เลือดใกล้หมด) = หินแตกแล้ว")
                     return "gone"
