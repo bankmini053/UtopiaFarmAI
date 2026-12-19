@@ -2971,6 +2971,7 @@ class RockLoop:
         d, t0, last_hp, stale, nudges, lost = self.dev, time.time(), None, 0, 0, 0
         slot_done = False
         unread = 0
+        switches = 0
         while time.time() - t0 < HIT_TIMEOUT:
             fr = self.frame(fast=True)
             if banner_present(fr):
@@ -2982,8 +2983,16 @@ class RockLoop:
                 ui("🖐 เห็นรูปมือ = แร่แตกแล้ว หยุดตี")
                 return "empty"
             if bar["engaged"] and last_hp is not None and bar["hp"] >= last_hp + JUMP_UP:
-                ui("⛏ เลือดพุ่งกลับ = ก้อนเดิมแตกแล้ว (ระบบล็อกก้อนใหม่) หยุดตี")
-                return "empty"
+                if find_hand(fr):
+                    ui("⛏ เลือดพุ่งกลับ + เห็นรูปมือ = ก้อนเดิมแตก หยุดตีไปเก็บของก่อน")
+                    return "empty"
+                switches += 1
+                if switches >= 4:
+                    ui("⛏ เป้าสลับก้อนบ่อย หยุดตี")
+                    return "empty"
+                last_hp, stale = bar["hp"], 0                # เกมสลับไปล็อกก้อนใหม่เอง (ไม่มีรูปมือ) ตีก้อนใหม่ต่อเลย ไม่รวน
+                ui(f"🔁 เกมสลับเป้าเป็นก้อนใหม่ (เลือด {bar['hp'] * 100:.0f}%) ตีต่อ")
+                continue
             if not bar["engaged"]:
                 if last_hp is not None and last_hp <= 0.20:
                     ui("⛏ แถบเป้าหาย (เลือดใกล้หมด) = หินแตกแล้ว")
