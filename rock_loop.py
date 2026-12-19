@@ -2602,6 +2602,15 @@ class RockLoop:
             ui("⚠️ ไปจุดมองหาไม่ถึง (อ่านพิกัดไม่ได้?)")
         return ok
 
+    def _bag_full_confirm(self):
+        """วงแหวนกระเป๋า 'เหลือง' ต้องเห็นติดกัน 4 ครั้ง (ห่าง 0.5 วิ) ถึงถือว่าเต็มจริง (แสงเย็น/วงแหวนกระพริบเคยอ่านผิด)"""
+        for _ in range(3):
+            nap(0.5)
+            if bag_state(self.frame(guard=False, fast=True)) != "full":
+                log("[กระเป๋า] อ่านว่าเต็มครั้งเดียว ไม่ใช่เต็มจริง -> ข้าม")
+                return False
+        return True
+
     def go_bag_box(self):
         """กระเป๋าเต็ม (วงแหวนเหลือง) -> เดินไป BAG_BOX_COORD แล้วหยุดรอผู้ใช้เคลียร์ของ"""
         ui(f"🎒 กระเป๋าเต็ม → เดินไปกล่อง {BAG_BOX_COORD[0]},{BAG_BOX_COORD[1]}")
@@ -3444,7 +3453,7 @@ class RockLoop:
                 got = True
                 ui("🎒 เก็บของแล้ว (Pick All)")
                 fr = self.frame(fast=True)
-                if bag_state(fr) == "full":
+                if bag_state(fr) == "full" and self._bag_full_confirm():
                     self.bag_full = True                         # วงแหวนกระเป๋าเหลือง = เต็ม: จบรอบนี้แล้วเดินไปกล่อง
                 if find_hand(fr) and k < PICK_TRIES - 1 and not getattr(self, "_extra_pick", False):
                     nap(0.8)                                     # รูปมือค่อยๆ จางหลังเก็บ: เช็กซ้ำก่อนกดต่อ (กันเสียเวลา 20 วิ)
@@ -3622,7 +3631,7 @@ class RockLoop:
             self.stats["รอบ"] += 1
             r = self.stats["รอบ"]
             ui(f"━━ รอบ {r} │ ตี {self.stats['ตีสำเร็จ']} │ เก็บ {self.stats['เก็บ']} │ บ้าน {self.stats['กลับบ้านสำเร็จ']} ━━")
-            if getattr(self, "bag_full", False) or bag_state(self.frame(guard=False, fast=True)) == "full":
+            if getattr(self, "bag_full", False) or (bag_state(self.frame(guard=False, fast=True)) == "full" and self._bag_full_confirm()):
                 self.go_bag_box()
             self.go_search()
             try:
