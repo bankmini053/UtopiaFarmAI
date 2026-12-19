@@ -1208,7 +1208,7 @@ def read_target_bar(fr):
             i += 1
     xa, xb = best
     if xb - xa < 150 * fr.sx:
-        return out
+        return _white_line_bar(fr, strip, x1, y1, out)       # เส้นฟ้าขาดช่วง (พื้นหลังสว่าง/เมฆ/ต้นไม้บัง) ลองอ่านแบบเส้นขาวแทน
     ya, yb = max(0, ly - int(28 * fr.sy)), max(1, ly - int(2 * fr.sy))
     band = strip[ya:yb, xa:xb + 1]
     red = hsv_range(band, *RED_LO) | hsv_range(band, *RED_HI)
@@ -2815,7 +2815,7 @@ class RockLoop:
     def same_ore_color(self, fr, rock):
         """สีใกล้เคียงแร่ที่เพิ่งตีโดนจริง (ภายใน 10 นาที) ไหม ถ้ายังไม่เคยตีโดน = ไม่รู้ -> False"""
         oc = getattr(self, "ore_col", None)
-        if not oc or time.time() - oc[2] > 600:
+        if not oc or time.time() - oc[2] > 600 or oc[1] < 60:      # สีเทาจัด (ตอนกลางวัน) แยกแร่จากหินเทาด้วยสีไม่ได้ -> ไม่สลับเป้า
             return False
         c = self.rock_color(fr, rock)
         return bool(c) and abs(c[0] - oc[0]) <= 5 and abs(c[1] - oc[1]) <= 35
