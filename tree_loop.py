@@ -1365,6 +1365,10 @@ def name_verdict(text, period, strict=None):
     segs = [g.lower() for g in text.split("|")]
     n_stone = sum(1 for g in segs if any(difflib.SequenceMatcher(None, "stone", w).ratio() >= 0.8 for w in g.replace("_", " ").split()))
     n_iron = sum(1 for g in segs if any(difflib.SequenceMatcher(None, "iron", w).ratio() >= 0.75 for w in g.replace("_", " ").split()))
+    sure = sum(1 for g in segs if any(difflib.SequenceMatcher(None, "stone", w).ratio() >= 0.85 for w in g.replace("_", " ").split()))
+    iron_ocr = sum(1 for g in segs if g.strip() != "iron mine" and any(difflib.SequenceMatcher(None, "iron", w).ratio() >= 0.75 for w in g.replace("_", " ").split()))
+    if sure >= 2 or (sure >= 1 and iron_ocr == 0):          # ภาพต้นแบบ "iron mine" จับ "mine" ของ Stone Mine ได้ด้วย: อย่านับเป็นเสียงเหล็ก
+        return "bad"
     if n_stone and n_stone > n_iron:
         return "bad"                                    # ชื่อ Stone Mine = หินธรรมดา ไม่ใช่แร่ (โหวตตามจำนวนรอบ OCR ที่อ่านได้)
     close = lambda k, thr: k in text or any(difflib.SequenceMatcher(None, k, w).ratio() >= thr for w in words)
