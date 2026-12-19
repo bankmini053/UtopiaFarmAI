@@ -3496,10 +3496,14 @@ class RockLoop:
         nap(1.2)
         fr2 = self.frame(guard=False, fast=True)
         f2, w2 = bar_fill(fr2, "food_bar"), bar_fill(fr2, "water_bar")
-        if f2 is not None and w2 is not None and f2 <= EAT_EMPTY_FILL and w2 <= EAT_EMPTY_FILL:
-            ui("⚠️ กดช่องอาหารแล้วหลอดยังหมด (อาหารหมด/ผิดช่อง?) จะลองใหม่ใน 2 นาที")
-            self._eat_at = time.time() + 95
+        if f2 is not None and f2 <= EAT_EMPTY_FILL and f <= EAT_EMPTY_FILL:
+            self._eat_fail = getattr(self, "_eat_fail", 0) + 1
+            ui(f"⚠️ กดช่องอาหารแล้วหลอดอาหารยังหมด ({self._eat_fail}/2) อาหารหมด/ผิดช่อง?")
+            self._eat_at = time.time() + 20
+            if self._eat_fail >= 2:
+                raise Stop("อาหารหมด (กินแล้วหลอดอาหารไม่ขึ้น 2 ครั้ง)")
         else:
+            self._eat_fail = 0
             ui(f"🍲 กินแล้ว (อาหาร {f2 * 100:.0f}% น้ำ {w2 * 100:.0f}%)" if f2 is not None else "🍲 กินแล้ว")
         return True
 
