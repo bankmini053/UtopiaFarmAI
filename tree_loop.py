@@ -154,9 +154,9 @@ HAND_TPL2_B64 = "iVBORw0KGgoAAAANSUhEUgAAACAAAAAdCAAAAADu9TFbAAAAkklEQVQoFXXBgWG
 HAND_LOOT_POS = (531, 365)     # รูปมือลอยตำแหน่งนี้เสมอ (เทียบตัวละคร) ใช้กดสำรองเมื่อตรวจไม่เจอ
 ATTACK_TRY_DIST = 0           # (เดิม) ระยะจากเส้นตัวละคร ปิดไว้ ใช้ ARRIVE_T แทน
 EAT_ENABLED = True            # หลอดอาหารหรือน้ำเหลือ 0 -> กดช่องอาหาร (food_slot) 1 ครั้ง
-EAT_EMPTY_FILL = 0.04         # สัดส่วนแถบขาวที่ถือว่า "หมด"
+EAT_EMPTY_FILL = 0.15         # สัดส่วนแถบขาวที่ถือว่า "หมด"
 EAT_COOLDOWN = 25.0           # กินแล้วรออย่างน้อยกี่วินาทีก่อนเช็กใหม่
-EAT_CHECK_EVERY = 6.0         # เช็กหลอดทุกกี่วินาที
+EAT_CHECK_EVERY = 4.0         # เช็กหลอดทุกกี่วินาที
 SLOT1_AT_HP = 0.0            # เลือดเป้าเหลือไม่เกินนี้: กดช่อง 1 (ขวาน) 1 ครั้งแบบช้าๆ แล้วตีปกติต่อ (0 = ปิด)
 REACH_LEVELS = (0.15,)          # ตีได้เฉพาะระดับ 'ชิดเท้า' (ฐานหินอยู่ ~15% จากเท้าตามแนวเท้า->หัว) ระดับหัว/กลางตีไม่โดน เดินเข้าอย่างเดียว
 ARRIVE_T = 0.30               # ถึงระดับนี้ (ฐานหินห่างเท้าไม่เกิน 30% ของตัวละคร) ถึงหยุดเดินแล้วกดตี
@@ -2422,6 +2422,13 @@ class RockLoop:
         self.stats = {"ตีสำเร็จ": 0, "เก็บ": 0, "กลับบ้านสำเร็จ": 0, "รอบ": 0}
 
     # ---------------------------------------------------------------- พื้นฐาน
+    def _eat_guarded(self, fr):
+        self._fighting = True                                    # กันเรียกวนกลับเข้า _watch_fight ตอนกิน
+        try:
+            self.eat_if_hungry(fr, force=True)
+        finally:
+            self._fighting = False
+
     def _watch_fight(self, fr):
         """เลือดตัวละครลดฉับพลัน = มอนสเตอร์ตี -> กดดาบรัวสู้กลับจนเลือดหยุดลด"""
         if not FIGHT_ENABLED or getattr(self, "_fighting", False):
@@ -2430,10 +2437,29 @@ class RockLoop:
             hp = player_hp(fr)
             prev = getattr(self, "_php", None)
             self._php = hp
+            if hp is not None and hp < 0.30 and sword_present(fr)[0]:
+                fo0, wa0 = bar_fill(fr, "food_bar"), bar_fill(fr, "water_bar")
+                if (fo0 is not None and fo0 <= EAT_EMPTY_FILL) or (wa0 is not None and wa0 <= EAT_EMPTY_FILL):
+                    self._eat_at = 0
+                    self._eat_guarded(fr)
+                    return
+                fc0 = self.dev.grab()
+                if fc0 is not None and (player_hp(fc0) or 0) < 0.30 and sword_present(fc0)[0]:
+                    raise Stop(f"เลือดตัวละครต่ำ ({hp * 100:.0f}%) หยุดกันตาย")
             if hp is None or prev is None or prev - hp < FIGHT_DROP:
                 return
             if not sword_present(fr)[0]:
                 return
+            fo, wa = bar_fill(fr, "food_bar"), bar_fill(fr, "water_bar")
+            if (fo is not None and fo <= EAT_EMPTY_FILL) or (wa is not None and wa <= EAT_EMPTY_FILL):
+                ui("🍲 เลือดลดเพราะหิว/กระหาย (ไม่ใช่มอนสเตอร์) → กินก่อน")   # หิวตายเคยโดนอ่านเป็นโดนมอนตี
+                self._eat_at = 0
+                self._eat_guarded(fr)
+                return
+            if hp < 0.30:
+                fc0 = self.dev.grab()
+                if fc0 is not None and (player_hp(fc0) or 0) < 0.30 and sword_present(fc0)[0]:
+                    raise Stop(f"เลือดตัวละครต่ำ ({hp * 100:.0f}%) หยุดกันตาย")
             fc = self.dev.grab()                              # อ่านซ้ำยืนยัน กันภาพสะดุด/ค่าเด้ง
             hc = player_hp(fc) if fc is not None else None
             if hc is None or prev - hc < FIGHT_DROP:
