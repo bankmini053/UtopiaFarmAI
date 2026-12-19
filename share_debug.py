@@ -9,6 +9,7 @@ share_debug.py - ส่งล็อก/ภาพดีบักของบอ�
   python share_debug.py            # ส่งครั้งเดียว
   python share_debug.py --watch    # ส่งทุก 60 วินาทีขณะบอทรัน (เปิดอีกหน้าต่าง Termux) กด Ctrl+C หยุด
   python share_debug.py --watch --every 30
+  python share_debug.py --record   # บันทึกทั้งเซสชัน: แคปจอทุก 1 วินาทีตั้งแต่สั่งรันจนกด Ctrl+C แล้วส่งขึ้นสาขา debug-rec ทีละนิด ให้ Claude อ่านย้อนหลังทีหลังได้
 
 ส่งอะไรบ้าง: ภาพจอล่าสุด 40 ภาพ (โฟลเดอร์ snaps/ แคปทุก 2 วินาที ปรับด้วย --snap-every 1), debug/bot.log (ท้ายไฟล์), debug/time_log.csv, debug/fail_*.png, debug/live.jpg, debug/calibrate.png
 ต้อง push ขึ้น GitHub ได้จากเครื่องนี้ (ตั้ง token ไว้แล้ว เช่น git config credential.helper store)
@@ -30,6 +31,10 @@ CSV_TAIL = 500
 RING = 40                                   # เก็บภาพจอล่าสุดกี่ภาพ (แคปทุก --snap-every วินาที)
 SNAP_WIDTH = 540
 RING_DIR = os.path.join(DEBUG, "snaps")
+REC_WORK = os.path.join(os.path.expanduser("~"), ".debug_rec")   # repo แยกสำหรับโหมดบันทึกทั้งเซสชัน
+REC_BRANCH = "debug-rec"
+REC_WIDTH = 360                             # ภาพเล็ก (~8KB) เพื่อเก็บได้เป็นพันภาพ
+REC_QUALITY = 45
 IMAGES = ["live.jpg", "calibrate.png", "fail_frame.png", "fail_clock_A.png", "fail_coords_A.png",
           "fail_clock_B.png", "fail_coords_B.png"]
 
@@ -172,12 +177,120 @@ def push_once(take_snap=True):
     return True
 
 
+def grab_png():
+    for prefix in (["su", "-c"], ["sh", "-c"]):
+        try:
+            r = subprocess.run(prefix + ["screencap -p"], capture_output=True, timeout=20)
+        except Exception:
+            continue
+        if len(r.stdout) > 2000:
+            return r.stdout
+    return b""
+
+
+def rec_frame(dest):
+    """แคปจอ 1 ภาพ -> dest/HHMMSS.jpg (ชื่อซ้ำในวินาทีเดียวกันจะทับ)"""
+    try:
+        import cv2
+        import numpy as np
+    except Exception:
+        return False
+    data = grab_png()
+    if not data:
+        return False
+    img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+    if img is None:
+        return False
+    h, w = img.shape[:2]
+    if w > REC_WIDTH:
+        img = cv2.resize(img, (REC_WIDTH, int(h * REC_WIDTH / w)), interpolation=cv2.INTER_AREA)
+    cv2.imwrite(os.path.join(dest, time.strftime("%H%M%S") + ".jpg"), img, [cv2.IMWRITE_JPEG_QUALITY, REC_QUALITY])
+    return True
+
+
+def record_mode(every, push_every, max_min):
+    """บันทึกทั้งเซสชัน: เริ่มใหม่ทุกครั้งที่สั่ง (ล้างของเก่า) แล้วส่งขึ้น debug-rec ทีละนิด (ไม่ force หลังครั้งแรก)"""
+    import threading
+    shutil.rmtree(REC_WORK, ignore_errors=True)
+    os.makedirs(os.path.join(REC_WORK, "frames"), exist_ok=True)
+    sh(["git", "init", "-q"], cwd=REC_WORK)
+    sh(["git", "remote", "add", "origin", origin_url()], cwd=REC_WORK)
+    sh(["git", "checkout", "-q", "-b", REC_BRANCH], cwd=REC_WORK)
+    sh(["git", "config", "user.name", "bot-debug"], cwd=REC_WORK)
+    sh(["git", "config", "user.email", "bot-debug@example.com"], cwd=REC_WORK)
+    frames = os.path.join(REC_WORK, "frames")
+    t_start = time.time()
+    stop = threading.Event()
+
+    def cap():
+        while not stop.is_set():
+            t0 = time.time()
+            try:
+                rec_frame(frames)
+            except Exception:
+                pass
+            if max_min and time.time() - t_start > max_min * 60:
+                print(f"ครบ {max_min} นาที หยุดบันทึก (ตั้งได้ด้วย --max-min)")
+                stop.set()
+                return
+            stop.wait(max(0.1, every - (time.time() - t0)))
+    threading.Thread(target=cap, daemon=True).start()
+    print(f"เริ่มบันทึก: แคปจอทุก {every:g} วินาที ส่งขึ้นสาขา {REC_BRANCH} ทุก {push_every} วินาที (สูงสุด {max_min} นาที) กด Ctrl+C เพื่อจบ")
+    first, fails = True, 0
+
+    def push():
+        nonlocal first
+        log = os.path.join(DEBUG, "bot.log")
+        if os.path.exists(log):
+            with open(os.path.join(REC_WORK, "bot.log"), "w", encoding="utf-8") as f:
+                f.write(tail(log, 6000))
+        shutil.rmtree(os.path.join(REC_WORK, "events"), ignore_errors=True)
+        ev = glob.glob(os.path.join(DEBUG, "events", "*.jpg"))
+        if ev:
+            os.makedirs(os.path.join(REC_WORK, "events"), exist_ok=True)
+            for f in ev:
+                shutil.copy2(f, os.path.join(REC_WORK, "events", os.path.basename(f)))
+        with open(os.path.join(REC_WORK, "SENT_AT.txt"), "w", encoding="utf-8") as f:
+            f.write(f"start {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(t_start))}\nsent {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
+        sh(["git", "add", "-A"], cwd=REC_WORK)
+        sh(["git", "commit", "-q", "-m", "rec " + time.strftime("%H:%M:%S")], cwd=REC_WORK, check=False)
+        args = ["git", "push", "-q"] + (["-f"] if first else []) + ["origin", f"HEAD:{REC_BRANCH}"]
+        r = sh(args, cwd=REC_WORK, check=False)
+        if r.returncode != 0:
+            print("⛔ push ไม่สำเร็จ:", r.stderr.strip()[:200])
+            return False
+        first = False
+        n = len(glob.glob(os.path.join(frames, "*.jpg")))
+        print(f"✅ ส่งแล้ว รวม {n} ภาพ ({time.strftime('%H:%M:%S')})")
+        return True
+
+    try:
+        while not stop.is_set():
+            stop.wait(max(10, push_every))
+            ok = push()
+            fails = 0 if ok else fails + 1
+            if fails >= 3:
+                print("ส่งไม่สำเร็จ 3 ครั้งติด หยุด")
+                break
+    except KeyboardInterrupt:
+        pass
+    stop.set()
+    time.sleep(1.0)
+    push()
+    print("จบการบันทึกแล้ว บอก Claude ว่า 'ดูที่บันทึก' ได้เลย")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--watch", action="store_true", help="ส่งซ้ำเรื่อยๆ")
     ap.add_argument("--every", type=int, default=60, help="ส่งขึ้น GitHub ทุกกี่วินาที (ใช้กับ --watch)")
     ap.add_argument("--snap-every", type=float, default=2.0, help="แคปจอทุกกี่วินาที (ใช้กับ --watch) ใส่ 1 = ทุกวินาที")
+    ap.add_argument("--record", action="store_true", help="บันทึกทั้งเซสชัน (แคปจอทุก --snap-every วินาที ค่าเริ่ม 1 ส่งขึ้นสาขา debug-rec)")
+    ap.add_argument("--max-min", type=int, default=30, help="บันทึกสูงสุดกี่นาที (ใช้กับ --record) กันไฟล์บวม")
     a = ap.parse_args()
+    if a.record:
+        record_mode(1.0 if a.snap_every == 2.0 else max(0.5, a.snap_every), max(10, a.every), a.max_min)
+        return
     if not a.watch:
         sys.exit(0 if push_once() else 1)
     snap_loop(max(0.5, a.snap_every))
