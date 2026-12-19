@@ -3272,38 +3272,29 @@ class RockLoop:
         return "timeout"
 
     def collect(self):
-        """เห็นรูปมือกดเลย (กดที่รูปมือ ถ้าไม่เห็นกดตำแหน่งปุ่มมือ) -> Pick All (เก็บทุกอย่าง) -> วนจนรูปมือหาย
-        เก็บแล้วหน้าต่าง Pick All ไม่ขึ้นก็ไม่เป็นไร: ถ้ารูปมือหายไปแล้วถือว่าเก็บเข้ากระเป๋าแล้ว"""
+        """เลือดหมด/มือขึ้น -> กดบริเวณรูปมือรัวๆ (วนจุดกดรอบๆ ตำแหน่งที่ตรวจเจอ/ตำแหน่งเดา) จนหน้าต่าง Pick All ขึ้น แล้วกด Pick All
+        (ตัวตรวจมือเคยพลาดจุดไปราว 30-50px และมือเดิมหายเองได้ ไม่ใช้ 'มือหาย' เป็นหลักฐานว่าเก็บแล้ว)"""
         d = self.dev
         if COLLECT_DELAY > 0:
             nap(COLLECT_DELAY)
-        got = seen = False
+        offs = [(0, 0), (-30, 0), (-55, -5), (-30, -16), (0, -16), (-15, 12)]
+        got = False
         for k in range(PICK_TRIES):
-            fr = self.frame(fast=True)
-            h = find_hand(fr)
-            seen = seen or bool(h)
-            if k > 0 and seen and not h and find_pick_all(fr) is None:
-                break                                            # รูปมือหายแล้ว = ไม่มีของเหลือ
-            hp_ = h or fr.A("hand_guess")
-            jit = [(0, 0), (-28, -18), (0, -26), (-30, 0)][k % 4] if k else (0, 0)   # กดพลาดรอบแรก -> ขยับจุดกดเล็กน้อยรอบถัดไป
-            hp_ = (int(hp_[0] + jit[0] * fr.sx), int(hp_[1] + jit[1] * fr.sy))
-            d.tap(*hp_)                                          # กดรูปมือ 2 ครั้ง (ห่างกัน COLLECT_TAP_GAP) จนแร่หาย
-            nap(COLLECT_TAP_GAP)
-            d.tap(*hp_)
-            if k == 0:
-                ui("🖐 กดรูปมือ" if h else "🖐 กดตำแหน่งรูปมือ (ตรวจไม่เจอ)")
-            nap(PICK_WAIT)
-            fr = self.frame(fast=True)
-            pa = find_pick_all(fr)
-            t_end = time.time() + PICK_WAIT_MAX
-            while pa is None and h and find_hand(fr) and time.time() < t_end:   # กดแล้ว รอให้มือหายหรือ Pick All ขึ้นก่อน ไม่กดย้ำ
-                nap(0.4)
+            t_end = time.time() + PICK_WAIT + PICK_WAIT_MAX
+            i, pa, h = 0, None, None
+            while time.time() < t_end:
                 fr = self.frame(fast=True)
                 pa = find_pick_all(fr)
-            if pa is None and h and find_hand(fr) is None and (nap(0.6) or True) and find_hand(self.frame(fast=True)) is None:
-                self.stats["เก็บ"] += 1
-                ui("🎒 เก็บแล้ว (รูปมือหายหลังกด 1 ครั้ง)")
-                return True
+                if pa:
+                    break
+                h = find_hand(fr)
+                base = h or ((int(565 * fr.sx), int(376 * fr.sy)) if i % 2 == 0 else fr.A("hand_guess"))   # ไม่เจอมือ: สลับกดข้างตัวละคร(มือลอย)/ปุ่มมือขวา
+                o = offs[i % len(offs)]
+                i += 1
+                d.tap(int(base[0] + o[0] * fr.sx), int(base[1] + o[1] * fr.sy))
+                if k == 0 and i == 1:
+                    ui("🖐 กดรูปมือรัวๆ" if h else "🖐 กดตำแหน่งรูปมือรัวๆ (ตรวจไม่เจอ)")
+                nap(COLLECT_TAP_GAP)
             if pa:
                 d.tap(*pa)
                 nap(AFTER_PICK_WAIT)
@@ -3316,13 +3307,9 @@ class RockLoop:
                 if find_hand(fr) and k < PICK_TRIES - 1:
                     continue                                     # ยังมีรูปมือ (ของกองอื่น) กดต่อ
                 return True
+            log(f"[เก็บ] รอบ {k + 1}: กดรัว {i} ครั้ง ไม่เจอ Pick All")
         if not got:
-            fr = self.frame(fast=True)
-            if seen and find_hand(fr) is None:
-                ui("🎒 เก็บแล้ว (รูปมือหาย ไม่มีหน้าต่าง Pick All)")
-                self.stats["เก็บ"] += 1
-                return True
-            ui("⚠️ ไม่เจอ Pick All (เซฟภาพ debug/nopick.png)")
+            ui("⚠️ กดรัวแล้วไม่เจอ Pick All (เซฟภาพ debug/nopick.png)")
             try:
                 os.makedirs(DEBUG_DIR, exist_ok=True)
                 cv2.imwrite(os.path.join(DEBUG_DIR, "nopick.png"), self.fr.img)
