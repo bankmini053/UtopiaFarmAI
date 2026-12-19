@@ -99,6 +99,7 @@ ROCK_MIN_Y = 150
 ROCK_DY_WEIGHT = 1.45         # "ใกล้สุด" = ใกล้ตัวละครจริงบนพื้น: ระยะแนวตั้งในภาพ 1px = พื้นไกลกว่าแนวนอน 1px (กล้องก้มมอง) จึงถ่วงน้ำหนักแนวตั้ง
 GO_SEARCH = False             # False = ตีเสร็จแล้วหมุนกล้องหาหินตรงที่ยืนเลย ไม่เดินกลับ "จุดมองหา" ตามพิกัด (เดินตามพิกัดช้ามากบนเครื่องคลาวด์) / True = เดินกลับจุดมองหาก่อน
 SCAN_FULL_NEAREST = True      # หมุนมองหาหิน: ถ้าก้อนแรกที่เจอยังไกล ให้หมุนครบรอบก่อน แล้วย้อนกลับไปหาก้อนที่ใกล้ที่สุดจริงๆ
+SCAN_HALF_SLICES = 3          # หมุนหาแค่ครึ่งรอบ (3 ช่วง ~180°) เจอหินแล้วเลือกก้อนใกล้สุดในนั้นเลย ไม่เจอค่อยหมุนต่อจนครบรอบ (0 = ครบรอบเสมอ)
 SCAN_STOP_NEAR = 0            # เจอหินที่ใกล้กว่านี้ (px อ้างอิง ถ่วงน้ำหนักแล้ว) = ใกล้พอ หยุดหมุนล็อกเลย ไม่ต้องหมุนครบรอบ
 ROCK_V_FLOOR = 40
 
@@ -127,7 +128,7 @@ HOLD_MS = 1200                # กดค้างดาบครั้งละ
 HIT_TIMEOUT = 150             # ตีหินก้อนเดียวไม่เกินกี่วินาที
 HP_NO_DROP_RETRY = 2          # เลือดไม่ลดกี่รอบติดกัน -> ขยับเข้าไปอีกนิดแล้วกดใหม่
 TIRED_REST_SEC = 12           # รอสแตมิน่าฟื้น
-STEP_MS_MIN, STEP_MS_MAX = 350, 1100
+STEP_MS_MIN, STEP_MS_MAX = 300, 750
 NEAR_TRUST_DIST = 170          # ใช้ 'สีหินรอบตัวเยอะ = ชิดแล้ว' ได้ก็ต่อเมื่อหินที่เห็นอยู่ไม่เกินระยะนี้ (กันนับพื้น/ตัวละครผิด)
 WALK_MS_PER_PX = 18            # เดินเข้าหาหินตอนตีไม่โดน: ms ต่อ px ที่ยังขาด (ตัวละครเดินช้า ~55px/วิ)
 NEAR_DIST = 105               # ระยะ (px อ้างอิง) เท้า->ฐานหิน ที่ลองตีได้
@@ -2044,6 +2045,17 @@ class Camera:
             total -= d
             nap(0.15)
 
+    def turn_right_blind(self, shift_px):
+        """หมุนกล้องไปทางขวา (ตรงข้าม turn_left_blind) ให้ฉากเลื่อนประมาณ shift_px โดยไม่วัดซ้ำ"""
+        total = shift_px / abs(self.ratio)
+        chunk = CAM_DRAG_PX * 1.5
+        sgn = -1 if self.ratio > 0 else 1
+        while total > 1:
+            d = min(chunk, total)
+            self._drag_axis(sgn * d, self.axis)
+            total -= d
+            nap(0.15)
+
     def turn_by(self, shift_px, ms=None):
         """หมุนให้ฉากขยับ shift_px (บวก = กล้องหันซ้าย / ลบ = หันขวา) -> ฉากขยับจริงกี่ px"""
         shift_px = max(-CAM_MAX_SHIFT, min(CAM_MAX_SHIFT, shift_px))
@@ -2491,6 +2503,7 @@ class RockLoop:
         เจอหิน (ยืนยันซ้ำ 2 เฟรม): ถ้าใกล้พอ (<= SCAN_STOP_NEAR) ล็อกเลย
         ถ้ายังไกล และ SCAN_FULL_NEAREST เปิดอยู่ -> หมุนต่อให้ครบรอบ จำช่วงที่เจอหินใกล้สุด แล้วหมุนย้อนกลับไปล็อกก้อนนั้น"""
         n = CAM_SCAN_SLICES if self.cam.ok else 1
+        n_done = n
         best = None                                           # (gref, ช่วงที่เจอ k, หิน)
         for k in range(n):
             rocks = self._rocks_now()
@@ -2508,6 +2521,9 @@ class RockLoop:
                         return r0                              # ใกล้พออยู่แล้ว (หรือปิดโหมดหมุนครบรอบ)
                 else:
                     log("[หา] เห็นหินเฟรมเดียว ไม่ยืนยัน -> ข้าม")
+            n_done = k + 1
+            if SCAN_HALF_SLICES and best is not None and n_done >= SCAN_HALF_SLICES and n_done < n:
+                break                                         # ครึ่งรอบแล้วเจอหิน: พอ เลือกก้อนใกล้สุดในนี้
             if k < n - 1:
                 ui(f"🔄 {'หมุนต่อหาก้อนที่ใกล้กว่า' if best else 'ไม่เจอ หมุนซ้าย'} {k + 1}/{n}  (ช่วงละ {360 // n}°)")
                 self.cam.turn_left_blind(CAM_SCAN_SHIFT)
@@ -2515,6 +2531,21 @@ class RockLoop:
         if best is None:
             return None
         g, bk, r0 = best
+        if n_done < n:                                       # หมุนมาแค่ครึ่งรอบ: หมุนกลับขวาไปหาก้อนใกล้สุดแทนการหมุนซ้ายครบรอบ
+            back = n_done - 1 - bk
+            if back > 0:
+                ui(f"↩️ ก้อนใกล้สุดอยู่ช่วง {bk + 1}/{n_done} (ห่าง {g:.0f}) → หมุนกลับขวา {back} ช่วง")
+                for _ in range(back):
+                    self.cam.turn_right_blind(CAM_SCAN_SHIFT)
+                    nap(0.3)
+                for _ in range(2):
+                    rocks = self._rocks_now()
+                    if rocks:
+                        return rocks[0]
+                    nap(0.3)
+                log("[หา] หมุนกลับมาแล้วไม่เห็นหิน (กล้องคลาด) -> หาใหม่")
+                return None
+            return r0
         if bk == n - 1:
             return r0                                        # ก้อนที่ใกล้สุดอยู่ช่วงสุดท้าย = หันอยู่ทางนั้นแล้ว
         turns = bk + 1                                       # จากช่วงสุดท้ายหมุนซ้ายต่อให้ครบรอบ แล้วไปอีก bk ช่วง
@@ -2915,7 +2946,7 @@ class RockLoop:
                     # เดินเฉียงเข้าหาหินเลย (ไม่ต้องหมุนกล้องให้ตรง) ทุกทิศ เลี่ยงต้นไม้บังทางตรงได้ คำนวณใหม่ทุกก้าว
                     diag_n += 1
                     ddx, ddy = tgt["base"][0] - feet[0], tgt["base"][1] - feet[1]
-                    ms_d = int(min(700, max(250, math.hypot(ddx, ddy) * WALK_MS_PER_PX * 0.5)))   # ก้าวไม่ยาวเกินจนหินหลุดรัศมีล็อก
+                    ms_d = int(min(500, max(220, math.hypot(ddx, ddy) * WALK_MS_PER_PX * 0.5)))   # ก้าวไม่ยาวเกินจนหินหลุดรัศมีล็อก
                     save_live(draw_track(fr, rocks, tgt, off, False, dist))
                     ui(f"↗️ เดินเฉียงเข้าหาหิน (เยื้อง {off:+.0f}px ห่าง {dist:.0f})")
                     log(f"[เดิน] เฉียง dx={ddx:+.0f} dy={ddy:+.0f} นาน {ms_d}ms")
