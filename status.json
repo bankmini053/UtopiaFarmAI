@@ -1,0 +1,25 @@
+{
+ "time": "2026-12-26 23:37:41",
+ "git": "c90dc8cb3 Merge pull request #199 from bankmini053/iron_home1",
+ "running": {
+  "iron": {
+   "pid": 33930,
+   "up_s": 388,
+   "args": [
+    "--pos",
+    "6415,13521"
+   ]
+  },
+  "rec": {
+   "pid": 34186,
+   "up_s": 374,
+   "args": [
+    "--max-min",
+    "600"
+   ]
+  }
+ },
+ "last_cmd": null,
+ "last_result": "ok",
+ "agent_pid": 38847
+}
