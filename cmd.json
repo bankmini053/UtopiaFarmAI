@@ -1,1 +1,1 @@
-{"action": "start", "bot": "rec", "args": ["--max-min", "12"], "id": 1}
+{"action": "start", "bot": "tree", "args": ["--max-rounds", "6"], "id": 2}
