@@ -84,6 +84,7 @@ ROI = {                              # (x1, y1, x2, y2)
     "water_bar":  (111, 93, 290, 99),     # หลอดน้ำ (ไอคอนฟ้า)
     "durability": (476, 698, 546, 712),   # แถบความทนทานใต้ไอคอนที่ขุด (แดง = ขวานพัง)
     "bag_ring":   (968, 636, 1046, 712),  # วงแหวนรอบไอคอนกระเป๋า
+    "target_bar2": (30, 290, 450, 430),   # ตำแหน่งใหม่: ป้ายชื่อ+เลือดอยู่ข้างซ้ายกลางจอ (ผู้ใช้ย้าย HUD)
     "target_bar": (240, 0, 970, 110),     # แถบชื่อ+เลือดเป้าหมายกลางบน
     "dialog":     (330, 290, 880, 560),   # หน้าต่าง Pick All
     "repair":     (385, 150, 832, 552),    # หน้าต่างซ่อมที่ขุด
@@ -183,8 +184,8 @@ STRIP_W = 129                 # แบ่งจอเป็น 7 ช่องแ
 ALIGN_MAX_TURNS = 14          # หมุนกล้องปรับเข้าเส้นไม่เกินกี่ครั้ง
 ALIGN_GAIN = 1.0             # หมุนทีละ 85% ของที่เยื้อง กันหมุนเลยเป้า
 VIZ = True                    # เซฟภาพ debug/live.jpg ขีดเส้นแดง/เขียวแสดงเป้าที่ล็อก (ปิดด้วย run --no-viz)
-NAME_TILT = True              # อ่านชื่อไม่ได้ -> ก้มกล้องลง 1 ระยะแล้วอ่านใหม่ แล้วเงยกลับที่เดิม
-DAY_TILT = False               # กลางวัน/เช้ามืด: ก้มกล้องลง 1 ระยะก่อนตี (แถบชื่อ/เลือดไม่จางไปกับท้องฟ้า) เงยกลับหลังตีเสร็จ
+NAME_TILT = False             # อ่านชื่อไม่ได้ -> ก้มกล้องลง 1 ระยะแล้วอ่านใหม่ แล้วเงยกลับที่เดิม
+DAY_TILT = False              # กลางวัน/เช้ามืด: ก้มกล้องลง 1 ระยะก่อนตี (แถบชื่อ/เลือดไม่จางไปกับท้องฟ้า) เงยกลับหลังตีเสร็จ
 NAME_TILT_PX = 140            # ระยะลากก้มกล้อง (px) ต่อ 1 ระยะ
 BAR_LOST_RETRY = 3            # แถบเป้าหายตอนเลือดยังเหลือเยอะ: ตีต่ออีกกี่ครั้งก่อนสรุปว่าหลุดเป้า
 LOST_NEAR_PIX = 3500          # หินหายตอนเข้าใกล้: ต้องมีสีหินรอบตัวอย่างน้อยเท่านี้ถึงนับว่า 'หินบังกล้อง' (ไม่งั้น = เห็นผิด)
@@ -1178,11 +1179,26 @@ def _white_line_bar(fr, strip, x1, y1, out):
     return out
 
 
+_BAR_PREF = ["target_bar"]
+
+
 def read_target_bar(fr):
+    """ลองตำแหน่งแถบที่เคยเจอก่อน แล้วค่อยลองอีกที่ (HUD เดิมกลางบน / ย้ายมาข้างซ้าย)"""
+    names = [_BAR_PREF[0]] + [n for n in ("target_bar", "target_bar2") if n != _BAR_PREF[0]]
+    out = None
+    for nm in names:
+        out = _read_bar_at(fr, nm)
+        if out["engaged"]:
+            _BAR_PREF[0] = nm
+            return out
+    return out
+
+
+def _read_bar_at(fr, roi_name):
     """-> dict(engaged, hp, x0, x1, y)  engaged = แถบเป้าหมายขึ้น (ตีโดนแล้ว), hp = เลือดที่เหลือ 0..1 (0 = หมด)
     หาแถบจากเส้นสีฟ้ายาวๆ ใต้ชื่อ (ชิ้นส่วนที่ต่อเนื่องยาวสุด) แล้ววัดความยาวสีแดงเหนือเส้น"""
     out = {"engaged": False, "hp": 1.0, "x0": 0, "x1": 0, "y": 0}
-    x1, y1, x2, y2 = fr.box("target_bar")
+    x1, y1, x2, y2 = fr.box(roi_name)
     x1, y1 = max(0, x1), max(0, y1)
     strip = fr.img[y1:y2, x1:x2]
     if strip.size == 0:
@@ -1437,6 +1453,9 @@ def banner_present(fr):
     return False
 
 
+_PICK_DBG = [(0, 0, 0)]
+
+
 def pickaxe_state(fr):
     """'ok' = แถบเขียว | 'broken' = แดง/หมด | 'unknown'"""
     roi = fr.crop("durability")
@@ -1448,9 +1467,10 @@ def pickaxe_state(fr):
     red = int((((H <= 9) | (H >= 171)) & (S > 130) & (V > 130)).sum())
     if green >= 6 and green >= orange:
         return "ok"
-    if red >= 6:
+    _PICK_DBG[0] = (green, orange, red)
+    if red >= 4:
         return "broken"
-    if orange >= 8:
+    if orange >= 5:
         return "low"                                         # แถบส้ม = ความทนทานใกล้หมด ซ่อมก่อนจะกลายเป็นมือเปล่า
     if green + orange + red < 3 and float(V.mean()) > 40:
         return "empty"                                       # ไม่มีแถบเลย = ความทนทาน 0
@@ -3174,6 +3194,16 @@ class RockLoop:
                     continue
             else:
                 self._empty_n = 0
+            _ps = pickaxe_state(fr)
+            if _ps != getattr(self, "_last_ps", None):                # บันทึกเมื่อสถานะแถบขวานเปลี่ยน (ไว้ดูย้อนหลัง)
+                self._last_ps = _ps
+                log(f"[ขวาน] สถานะแถบความทนทาน={_ps} เขียว/ส้ม/แดง={_PICK_DBG[0]}")
+                if _ps != "ok":
+                    try:
+                        os.makedirs(DEBUG_DIR, exist_ok=True)
+                        cv2.imwrite(os.path.join(DEBUG_DIR, "dur_%s.png" % _ps), cv2.resize(fr.crop("durability"), None, fx=6, fy=6))
+                    except Exception:
+                        pass
             if pickaxe_state(fr) in ("broken", "low"):                     # ขวานแดง/ส้มระหว่างตี: ยืนยันอีกรอบ แล้วซ่อมทันที (ซ่อมเสร็จตีต่อได้เลย ไม่ต้องกดช่องขวานอีก)
                 nap(0.3)
                 fr = self.frame(fast=True)
