@@ -3015,6 +3015,13 @@ class RockLoop:
                 ui(f"😮‍💨 เหนื่อย พัก {TIRED_REST_SEC}วิ")
                 nap(TIRED_REST_SEC)
                 continue
+            if pickaxe_state(fr) == "broken":                     # ขวานแดงระหว่างตี: ยืนยันอีกรอบ แล้วซ่อมทันที (ซ่อมเสร็จตีต่อได้เลย ไม่ต้องกดช่องขวานอีก)
+                nap(0.3)
+                fr = self.frame(fast=True)
+                if pickaxe_state(fr) == "broken":
+                    ui("🔧 ขวานแดงระหว่างตี → ซ่อมแล้วตีต่อ")
+                    self.repair_pickaxe()
+                    continue
             bar = read_target_bar(fr)
             if last_hp is not None and last_hp <= SINGLE_TAP_HP + 0.05 and find_hand(fr):
                 ui("🖐 เห็นรูปมือ = แร่แตกแล้ว หยุดตี")
@@ -3165,13 +3172,19 @@ class RockLoop:
         for attempt in range(REPAIR_MAX_FAILS):
             ui(f"🔧 ขวานแดง ซ่อม ({attempt + 1}/{REPAIR_MAX_FAILS})")
             fr = self.frame(guard=False, fast=True)
-            d.tap(*fr.A("pickaxe_slot"))
-            for _ in range(6):                                   # รอหน้าต่างขึ้น
-                nap(REPAIR_WAIT / 2)
-                fr = self.frame(guard=False, fast=True)
-                if repair_dialog_open(fr):
+            opened = False
+            for tap_n in range(2):                               # กดช่องขวานแดง 1 หรือ 2 ครั้ง หน้าต่างซ่อมถึงจะขึ้น
+                d.tap(*fr.A("pickaxe_slot"))
+                for _ in range(3):
+                    nap(REPAIR_WAIT / 2)
+                    fr = self.frame(guard=False, fast=True)
+                    if repair_dialog_open(fr):
+                        opened = True
+                        break
+                if opened:
                     break
-            else:
+                log(f"[ซ่อม] กดช่องขวานครั้งที่ {tap_n + 1} หน้าต่างยังไม่ขึ้น")
+            if not opened:
                 ui("⚠️ หน้าต่างซ่อมไม่ขึ้น ลองใหม่")
                 continue
             d.tap(*fr.A("repair_btn"))                           # Fix
