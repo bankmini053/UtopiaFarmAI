@@ -135,7 +135,8 @@ APPROACH_MAX_STEPS = 40
 ENGAGE_TRIES = 8              # ตีไม่โดนเป้ากี่ครั้ง (แต่ละครั้งขยับเข้าใกล้หินมากขึ้น) ก่อนยอมออก
 SEARCH_MAX_ROUNDS = 25
 AFTER_PICK_WAIT = 0.8         # รอหลังกด Pick All ก่อนทำอย่างอื่น
-COLLECT_DELAY = 0.0           # รอกี่วินาทีหลังเลือดหมดก่อนกดปุ่มมือครั้งแรก (ปรับด้วย run --collect-delay)
+COLLECT_DELAY = 1.2           # รอกี่วินาทีหลังเลือดหมดก่อนกดปุ่มมือครั้งแรก (ปรับด้วย run --collect-delay)
+COLLECT_TAP_GAP = 0.45         # กดมือครั้งแรกกับครั้งที่สองห่างกันกี่วินาที
 PICK_WAIT = 1.5               # กดปุ่มมือแล้วรอกี่วินาทีก่อนเช็กว่าหน้าต่าง Pick All ขึ้นหรือยัง (run --pick-wait)
 PICK_WAIT_MAX = 4.0           # กดมือแล้วรอสูงสุดกี่วินาทีให้มือหาย/Pick All ขึ้น ก่อนกดซ้ำ
 PICK_TRIES = 3                # กดปุ่มมือ/หา Pick All ซ้ำกี่รอบ
@@ -165,7 +166,7 @@ ALIGN_STEP_CAP = 110          # หมุนกล้องทีละไม่
 STALL_NEED = 2                # เดินแล้วภาพไม่ขยับติดกันกี่ครั้งถึงนับว่าติด (ของนิ่งไม่ขวางทางตรง)
 JUMP_UP = 0.30                # เลือดเป้าพุ่งขึ้นเกินนี้ = ก้อนเดิมแตกแล้ว ระบบล็อกก้อนใหม่เอง
 SINGLE_TAP_HP = 0.30          # เลือดเหลือน้อยกว่านี้ตีทีละครั้ง กันตีเลยไปโดนก้อนข้างๆ
-REPAIR_WAIT = 0.9             # รอหน้าต่างซ่อมขึ้นหลังกดแต่ละครั้ง
+REPAIR_WAIT = 1.2             # รอหน้าต่างซ่อมขึ้นหลังกดแต่ละครั้ง
 LOCK_RADIUS = 200             # ล็อกเป้า: หินก้อนเดิมต้องอยู่ห่างจากตำแหน่งที่ติดตามไว้ไม่เกินนี้ (px อ้างอิง) ไม่งั้นนับว่าเสียเป้า ไม่สลับไปก้อนอื่น
 ALIGN_IN = 0.6                # หมุนกล้องจนหินห่างกลางจอไม่เกิน (CAM_CENTER_BAND x ค่านี้)
 ALIGN_OUT = 1.3               # หินเยื้องเกิน (CAM_CENTER_BAND x ค่านี้) ถึงจะหมุนกล้องใหม่ (กันหมุนส่ายซ้ายขวา)
@@ -3162,7 +3163,10 @@ class RockLoop:
             seen = seen or bool(h)
             if k > 0 and seen and not h and find_pick_all(fr) is None:
                 break                                            # รูปมือหายแล้ว = ไม่มีของเหลือ
-            d.tap(*(h or fr.A("hand_guess")))
+            hp_ = h or fr.A("hand_guess")
+            d.tap(*hp_)                                          # กดรูปมือ 2 ครั้ง (ห่างกัน COLLECT_TAP_GAP) จนแร่หาย
+            nap(COLLECT_TAP_GAP)
+            d.tap(*hp_)
             if k == 0:
                 ui("🖐 กดรูปมือ" if h else "🖐 กดตำแหน่งรูปมือ (ตรวจไม่เจอ)")
             nap(PICK_WAIT)
@@ -3253,6 +3257,7 @@ class RockLoop:
             if not opened:
                 ui("⚠️ หน้าต่างซ่อมไม่ขึ้น ลองใหม่")
                 continue
+            nap(REPAIR_WAIT)                                     # หน้าต่างขึ้นแล้วรอก่อนกด Fix
             d.tap(*fr.A("repair_btn"))                           # Fix
             nap(REPAIR_WAIT)
             fr = self.frame(guard=False, fast=True)
