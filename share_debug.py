@@ -237,6 +237,27 @@ def record_mode(every, push_every, max_min):
     threading.Thread(target=cap, daemon=True).start()
     print(f"เริ่มบันทึก: แคปจอทุก {every:g} วินาที ส่งขึ้นสาขา {REC_BRANCH} ทุก {push_every} วินาที (สูงสุด {max_min} นาที) กด Ctrl+C เพื่อจบ")
     first, fails = True, 0
+    log_path = os.path.join(DEBUG, "bot.log")
+    log_pos = os.path.getsize(log_path) if os.path.exists(log_path) else 0
+    seen_start = False
+
+    def bot_finished():
+        """บอทเริ่มแล้ว (มีบรรทัด 'เริ่มรัน' ใหม่) แล้วจบ (มีบรรทัด 'รายละเอียด: debug/bot.log' ที่บอทพิมพ์ตอนปิด) -> True"""
+        nonlocal log_pos, seen_start
+        try:
+            if not os.path.exists(log_path):
+                return False
+            if os.path.getsize(log_path) < log_pos:
+                log_pos = 0
+            with open(log_path, "rb") as f:
+                f.seek(log_pos)
+                new = f.read().decode("utf-8", errors="replace")
+                log_pos = f.tell()
+        except Exception:
+            return False
+        if "เริ่มรัน" in new:
+            seen_start = True
+        return seen_start and "รายละเอียด: debug/bot.log" in new
 
     def push():
         nonlocal first
@@ -266,7 +287,17 @@ def record_mode(every, push_every, max_min):
 
     try:
         while not stop.is_set():
-            stop.wait(max(10, push_every))
+            t_wait = time.time() + max(10, push_every)
+            finished = False
+            while time.time() < t_wait and not stop.is_set():
+                stop.wait(3)
+                if bot_finished():
+                    finished = True
+                    break
+            if finished:
+                print("บอทจบแล้ว หยุดบันทึกอัตโนมัติ")
+                time.sleep(3)
+                break
             ok = push()
             fails = 0 if ok else fails + 1
             if fails >= 3:
