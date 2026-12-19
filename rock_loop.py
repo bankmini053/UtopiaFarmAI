@@ -1797,6 +1797,8 @@ def scene_gray(fr):
 
 def scene_shift(a, b):
     """ฉากใน b ขยับเทียบกับ a -> (dx, dy, ความมั่นใจ)  dx บวก = เนื้อฉากเลื่อนขวา = กล้องหันซ้าย / dy = เงย-ก้ม"""
+    if a.shape != b.shape:                                   # จับภาพได้คนละขนาด (จอกำลังเปลี่ยน/สลับหน้าต่าง) ปรับให้เท่ากันก่อน กัน error
+        b = cv2.resize(b, (a.shape[1], a.shape[0]), interpolation=cv2.INTER_AREA)
     win = cv2.createHanningWindow((a.shape[1], a.shape[0]), cv2.CV_32F)
     (dx, dy), resp = cv2.phaseCorrelate(a, b, win)
     return float(dx), float(dy), float(resp)
