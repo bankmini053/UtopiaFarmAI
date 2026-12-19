@@ -3349,8 +3349,12 @@ class RockLoop:
                 fr = self.frame(fast=True)
                 if bag_state(fr) == "full":
                     raise Stop("กระเป๋าเต็ม")
-                if find_hand(fr) and k < PICK_TRIES - 1:
-                    continue                                     # ยังมีรูปมือ (ของกองอื่น) กดต่อ
+                if find_hand(fr) and k < PICK_TRIES - 1 and not getattr(self, "_extra_pick", False):
+                    nap(0.8)                                     # รูปมือค่อยๆ จางหลังเก็บ: เช็กซ้ำก่อนกดต่อ (กันเสียเวลา 20 วิ)
+                    if find_hand(self.frame(fast=True)):
+                        self._extra_pick = True                  # ของอีกกอง: กดต่อได้แค่ 1 ครั้งเพิ่ม
+                        continue
+                self._extra_pick = False
                 return True
             log(f"[เก็บ] รอบ {k + 1}: กดรัว {i} ครั้ง ไม่เจอ Pick All")
         if not got:
