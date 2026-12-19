@@ -1766,7 +1766,15 @@ def vote_coords(reads):
 
 def read_coords_once(fr):
     """อ่านพิกัด แล้วซ่อมเลขเพี้ยนด้วยจุดอ้างอิง (ถ้ามี) -> (x, y) หรือ None"""
-    c = _read_coords_raw(fr)
+    try:
+        c = _read_coords_raw(fr)
+    except Exception as e:                                   # อ่านพิกัดพัง (OCR/ภาพจอเพี้ยน): ไม่ให้บอทล้ม ถือว่าอ่านไม่ได้ครั้งนี้
+        import traceback
+        _n = globals().get("_COORD_ERR_N", 0) + 1
+        globals()["_COORD_ERR_N"] = _n
+        if _n <= 5:
+            log(f"[พิกัด] อ่านพังชั่วคราว: {type(e).__name__}: {e} | " + traceback.format_exc()[-600:].replace("\n", " / "))
+        return None
     if c and COORD_REFS:
         c2, h = snap_coords(c)
         if h is not None:
