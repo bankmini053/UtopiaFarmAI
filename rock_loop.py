@@ -3344,6 +3344,8 @@ class RockLoop:
             return False
         if f > EAT_EMPTY_FILL and w > EAT_EMPTY_FILL:
             return False
+        if not sword_present(fr)[0]:                       # ไม่เห็นปุ่มตี = ไม่ได้อยู่ในหน้าเกม (ออกเกม/เมนู) ห้ามกดช่องอาหาร
+            return False
         self._eat_at = now
         ui(f"🍲 {'หิว' if f <= EAT_EMPTY_FILL else ''}{'/' if f <= EAT_EMPTY_FILL and w <= EAT_EMPTY_FILL else ''}{'กระหาย' if w <= EAT_EMPTY_FILL else ''} (อาหาร {f * 100:.0f}% น้ำ {w * 100:.0f}%) → กดช่องอาหาร 1 ครั้ง")
         self.dev.tap(*fr.A("food_slot"))
