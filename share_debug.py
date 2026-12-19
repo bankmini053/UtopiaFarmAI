@@ -87,8 +87,8 @@ def snap():
     if w > SNAP_WIDTH:
         img = cv2.resize(img, (SNAP_WIDTH, int(h * SNAP_WIDTH / w)), interpolation=cv2.INTER_AREA)
     os.makedirs(RING_DIR, exist_ok=True)
-    cv2.imwrite(os.path.join(RING_DIR, time.strftime("%H%M%S") + ".jpg"), img, [cv2.IMWRITE_JPEG_QUALITY, 55])
-    old = sorted(glob.glob(os.path.join(RING_DIR, "*.jpg")))[:-RING]
+    cv2.imwrite(os.path.join(RING_DIR, time.strftime("%d_%H%M%S") + ".jpg"), img, [cv2.IMWRITE_JPEG_QUALITY, 55])
+    old = sorted(glob.glob(os.path.join(RING_DIR, "*.jpg")), key=os.path.getmtime)[:-RING]   # ลบตามเวลาไฟล์ (ไม่ใช่ตามชื่อ ไม่งั้นภาพเก่าข้ามคืนค้าง)
     for f in old:
         try:
             os.remove(f)
@@ -118,7 +118,7 @@ def collect():
         if os.path.isfile(old):
             os.remove(old)
     shutil.rmtree(os.path.join(WORK, "snaps"), ignore_errors=True)
-    ring = sorted(glob.glob(os.path.join(RING_DIR, "*.jpg")))
+    ring = sorted(glob.glob(os.path.join(RING_DIR, "*.jpg")), key=os.path.getmtime)[-RING:]
     if ring:
         os.makedirs(os.path.join(WORK, "snaps"), exist_ok=True)
         for f in ring:
