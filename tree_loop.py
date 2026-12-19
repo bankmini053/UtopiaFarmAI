@@ -80,6 +80,7 @@ ANCHORS = {
 }
 ROI = {                              # (x1, y1, x2, y2)
     "clock":      (0, 4, 64, 32),
+    "player_hp":  (111, 36, 290, 46),     # หลอดเลือดตัวละคร (สีฟ้าเขียว) มุมซ้ายบน
     "food_bar":   (111, 66, 290, 72),     # หลอดอาหาร (ไอคอนส้ม) มุมซ้ายบน: ขาว = มี
     "water_bar":  (111, 93, 290, 99),     # หลอดน้ำ (ไอคอนฟ้า)
     "durability": (476, 698, 546, 712),   # แถบความทนทานใต้ไอคอนที่ขุด (แดง = ขวานพัง)
@@ -1525,6 +1526,22 @@ def find_hand(fr):
     return (best[1], best[2]) if best else None
 
 
+FIGHT_ENABLED = True          # โดนมอนสเตอร์ตี (เลือดตัวละครลด) -> ตีสวนด้วยปุ่มดาบเลย (มอนตายง่าย)
+FIGHT_DROP = 0.05             # เลือดตัวละครลดเกินเท่านี้ระหว่างอ่าน 2 ครั้ง = โดนตี
+FIGHT_MAX_SEC = 30            # สู้ไม่เกินกี่วินาทีต่อครั้ง
+FIGHT_QUIET_SEC = 4.0         # เลือดไม่ลดต่อเนื่องเท่านี้ = จบการต่อสู้
+
+
+def player_hp(fr):
+    """สัดส่วนหลอดเลือดตัวละคร 0..1 (นับคอลัมน์สีฟ้าเขียว) / None ถ้าอ่านไม่ได้"""
+    roi = fr.crop("player_hp")
+    if roi.size == 0:
+        return None
+    hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
+    cy = (hsv[..., 0] >= 80) & (hsv[..., 0] <= 105) & (hsv[..., 1] > 60) & (hsv[..., 2] > 120)
+    return float((cy.mean(axis=0) > 0.4).mean())
+
+
 def bar_fill(fr, name):
     """สัดส่วนแถบขาวของหลอด (0..1): นับคอลัมน์ที่มีพิกเซลขาวสว่าง"""
     roi = fr.crop(name)
@@ -2389,12 +2406,59 @@ class RockLoop:
         self.stats = {"ตีสำเร็จ": 0, "เก็บ": 0, "กลับบ้านสำเร็จ": 0, "รอบ": 0}
 
     # ---------------------------------------------------------------- พื้นฐาน
+    def _watch_fight(self, fr):
+        """เลือดตัวละครลดฉับพลัน = มอนสเตอร์ตี -> กดดาบรัวสู้กลับจนเลือดหยุดลด"""
+        if not FIGHT_ENABLED or getattr(self, "_fighting", False):
+            return
+        try:
+            hp = player_hp(fr)
+            prev = getattr(self, "_php", None)
+            self._php = hp
+            if hp is None or prev is None or prev - hp < FIGHT_DROP:
+                return
+            if not sword_present(fr)[0]:
+                return
+            fc = self.dev.grab()                              # อ่านซ้ำยืนยัน กันภาพสะดุด/ค่าเด้ง
+            hc = player_hp(fc) if fc is not None else None
+            if hc is None or prev - hc < FIGHT_DROP:
+                self._php = hc if hc is not None else hp
+                return
+            self._fighting = True
+            ui(f"👹 โดนตี เลือด {prev * 100:.0f}%→{hp * 100:.0f}% → ตีสวน")
+            t0 = t_hit = time.time()
+            last = hp
+            while time.time() - t0 < FIGHT_MAX_SEC:
+                f2 = self.dev.grab()
+                if f2 is None:
+                    break
+                if not sword_present(f2)[0]:
+                    ui("👹 ไม่เห็นปุ่มดาบ (ล้ม/มีหน้าต่าง) หยุดสู้")
+                    break
+                cur = player_hp(f2)
+                if cur is not None:
+                    if cur < last - 0.01:
+                        t_hit = time.time()
+                    last = cur
+                if time.time() - t_hit > FIGHT_QUIET_SEC:
+                    break
+                self.dev.burst(*f2.A("sword"), 4)
+                nap(0.25)
+            ui(f"👹 จบการสู้ (เลือดเหลือ {last * 100:.0f}%)")
+            self._php = last
+        except Stop:
+            raise
+        except Exception as e:
+            log(f"[สู้] ผิดพลาด {e!r}")
+        finally:
+            self._fighting = False
+
     def frame(self, guard=True, fast=False):
         """fast=True: ไม่อ่านนาฬิกา/ไม่เช็กยาม (ใช้ตอนตี/เก็บของที่ต้องเร็ว)"""
         fr = self.dev.grab()
         if fr is None:
             raise Stop("จับภาพหน้าจอไม่ได้ (เช็คสิทธิ์รูท / su)")
         self.fr = fr
+        self._watch_fight(fr)
         if fast:
             return fr
         self.names, self.period, self._tstr, self._src = self.clock.current(fr)
