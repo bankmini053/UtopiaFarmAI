@@ -3125,6 +3125,7 @@ class RockLoop:
         d, t0, last_hp, stale, nudges, lost = self.dev, time.time(), None, 0, 0, 0
         slot_done = False
         unread = 0
+        rise_n = 0
         switches = 0
         while time.time() - t0 < HIT_TIMEOUT:
             fr = self.frame(fast=True)
@@ -3214,6 +3215,14 @@ class RockLoop:
                 d.burst(*fr.A("sword"), BURST_TAPS)
                 continue
             unread = 0
+            if last_hp is not None and last_hp <= 0.60 and bar["hp"] >= last_hp + 0.12:
+                rise_n += 1       # เลือดพุ่งขึ้นเองตอนที่กำลังตี = อ่านแถบผิด (แร่น่าจะแตกแล้ว เหลือแต่กรอบขาว)
+                if rise_n >= 2 or find_hand(fr):
+                    ui("⛏ เลือดพุ่งขึ้นผิดปกติ = แร่น่าจะแตกแล้ว → ไปเก็บ")
+                    save_event("hp_rise", fr)
+                    return "empty"
+            else:
+                rise_n = 0
             ui(f"⛏ ตีรัว เลือด {bar['hp'] * 100:.0f}%")
             if last_hp is not None and bar["hp"] >= last_hp - 0.01:
                 stale += 1
@@ -3416,6 +3425,14 @@ class RockLoop:
                 if end in ("empty", "gone"):
                     self.collect()
                     return True
+                if end == "stuck":                                   # ก่อนทิ้งหิน ลองกดตำแหน่งมือเก็บ 1 รอบ (เผื่อแร่แตกแล้วแต่อ่านแถบผิด)
+                    ui("🖐 ตีไม่เข้า → ลองกดเก็บก่อนออก")
+                    try:
+                        self.collect()
+                    except Stop:
+                        raise
+                    except Exception as e:
+                        log(f"[เก็บ] ลองเก็บก่อนออกพลาด {e}")
                 self.leave(rock, "ตีไม่เข้า")
                 continue
             self.leave(rock, "ไม่ใช่หิน" if res == "bad" else "ตีไม่โดน")
