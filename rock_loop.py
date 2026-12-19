@@ -803,6 +803,10 @@ def find_rocks(fr, names, profiles):
         px = hsv_all[y:y + h, x:x + w][lab[y:y + h, x:x + w] == i]
         if px.size and float(px[:, 1].mean()) > ROCK_MAX_SAT and float(px[:, 2].mean()) > ROCK_MAX_VAL:
             continue                                    # สว่าง+สีอิ่มตัว = ลำต้นปาล์มลายขาว/ทราย ไม่ใช่หินเทาเข้ม
+        if px.size:                                     # ก้อนหินใหญ่สีส้ม/แทน (หินทราย ไม่ใช่แร่): H~13-16 S~100 V~120
+            mh, ms, mv = [float(px[:, c].mean()) for c in range(3)]
+            if 5 <= mh <= 30 and ms >= 82 and mv >= 100:
+                continue
         base = (x + w // 2, y + h)
         if base[1] < ROCK_MIN_Y * fr.sy:
             continue
