@@ -84,6 +84,7 @@ ROI = {                              # (x1, y1, x2, y2)
     "food_bar":   (111, 66, 290, 72),     # หลอดอาหาร (ไอคอนส้ม) มุมซ้ายบน: ขาว = มี
     "water_bar":  (111, 93, 290, 99),     # หลอดน้ำ (ไอคอนฟ้า)
     "durability": (335, 698, 405, 712),   # แถบความทนทานใต้ไอคอนที่ขุด (แดง = ขวานพัง)
+    "bag_ring2":  (832, 639, 910, 717),   # วงแหวนกระเป๋าตำแหน่งใหม่ (ผู้ใช้ย้าย HUD มาไว้ซ้ายล่าง)
     "bag_ring":   (968, 636, 1046, 712),  # วงแหวนรอบไอคอนกระเป๋า
     "target_bar2": (30, 290, 450, 430),   # ตำแหน่งใหม่: ป้ายชื่อ+เลือดอยู่ข้างซ้ายกลางจอ (ผู้ใช้ย้าย HUD)
     "target_bar": (240, 0, 970, 110),     # แถบชื่อ+เลือดเป้าหมายกลางบน
@@ -1563,8 +1564,17 @@ def repair_dialog_open(fr):
 
 
 def bag_state(fr):
+    """ลองตำแหน่งวงแหวนกระเป๋าทั้ง 2 แบบ (HUD เดิม/ที่ย้ายใหม่)"""
+    for nm in ("bag_ring", "bag_ring2"):
+        r = _bag_state_at(fr, nm)
+        if r != "unknown":
+            return r
+    return "unknown"
+
+
+def _bag_state_at(fr, roi_name):
     """'ok' = วงแหวนเขียว/ฟ้า | 'full' = เหลือง-ส้ม-แดง (ตามที่กำหนด: เหลือง = หยุด) | 'unknown'"""
-    roi = fr.crop("bag_ring")
+    roi = fr.crop(roi_name)
     if roi.size == 0:
         return "unknown"
     h, w = roi.shape[:2]
@@ -1587,6 +1597,8 @@ SEARCH_COORD = None            # (x, y) พิกัดจุดมองหา�
 BOX_COORD = None               # (x, y) พิกัดกล่อง(บ้าน)   เช่น (6300, 14100)   None = ข้ามขั้นตอนไปกล่อง
 GOTO_TOL = 5                   # ถึงพิกัดเมื่อห่างไม่เกินกี่หน่วย
 BOX_TOL = 4
+BAG_BOX_COORD = (6374, 14142)  # กระเป๋าเต็ม -> เดินไปพิกัดนี้ (ใกล้เคียงพอ) แล้วหยุดรอผู้ใช้เคลียร์
+BAG_BOX_TOL = 6
 GOTO_MAX_STEPS = 60
 LEASH = 45                     # หาหินแล้วเดินหลุดจากจุดมองหาเกินกี่หน่วย -> กลับไปจุดมองหาก่อน
 CAL_MS = 1200                  # เดินทดสอบเพื่อเรียนรู้ทิศ (พิกัด<->จอย) ครั้งละกี่ ms
@@ -2586,6 +2598,23 @@ class RockLoop:
             ui("⚠️ ไปจุดมองหาไม่ถึง (อ่านพิกัดไม่ได้?)")
         return ok
 
+    def go_bag_box(self):
+        """กระเป๋าเต็ม (วงแหวนเหลือง) -> เดินไป BAG_BOX_COORD แล้วหยุดรอผู้ใช้เคลียร์ของ"""
+        ui(f"🎒 กระเป๋าเต็ม → เดินไปกล่อง {BAG_BOX_COORD[0]},{BAG_BOX_COORD[1]}")
+        try:
+            ok = self.nav.goto(BAG_BOX_COORD, BAG_BOX_TOL, "กล่อง")
+        except Stop:
+            raise
+        except Exception as e:
+            log(f"[กล่อง] เดินผิดพลาด {e!r}")
+            ok = False
+        c = None
+        try:
+            c = self.nav.read_stable()
+        except Exception:
+            pass
+        raise Stop(f"กระเป๋าเต็ม — {'ถึงกล่องแล้ว' if ok else 'เดินไปกล่องไม่ถึง'} (พิกัด {c[0] if c else '?'},{c[1] if c else '?'}) รอเคลียร์ของ")
+
     def go_box(self):
         if not self.box_pt:
             log("[กล่อง] ยังไม่ได้ตั้ง BOX_COORD -> ข้ามขั้นไปกล่อง")
@@ -3412,7 +3441,7 @@ class RockLoop:
                 ui("🎒 เก็บของแล้ว (Pick All)")
                 fr = self.frame(fast=True)
                 if bag_state(fr) == "full":
-                    raise Stop("กระเป๋าเต็ม")
+                    self.bag_full = True                         # วงแหวนกระเป๋าเหลือง = เต็ม: จบรอบนี้แล้วเดินไปกล่อง
                 if find_hand(fr) and k < PICK_TRIES - 1 and not getattr(self, "_extra_pick", False):
                     nap(0.8)                                     # รูปมือค่อยๆ จางหลังเก็บ: เช็กซ้ำก่อนกดต่อ (กันเสียเวลา 20 วิ)
                     if find_hand(self.frame(fast=True)):
@@ -3589,6 +3618,8 @@ class RockLoop:
             self.stats["รอบ"] += 1
             r = self.stats["รอบ"]
             ui(f"━━ รอบ {r} │ ตี {self.stats['ตีสำเร็จ']} │ เก็บ {self.stats['เก็บ']} │ บ้าน {self.stats['กลับบ้านสำเร็จ']} ━━")
+            if getattr(self, "bag_full", False) or bag_state(self.frame(guard=False, fast=True)) == "full":
+                self.go_bag_box()
             self.go_search()
             try:
                 ok = self.mine_one()
@@ -3602,6 +3633,8 @@ class RockLoop:
                 nap(1.0)
                 continue
             self.err_streak = 0
+            if getattr(self, "bag_full", False):
+                self.go_bag_box()
             if ok:
                 self.go_search()
                 self.go_box()
