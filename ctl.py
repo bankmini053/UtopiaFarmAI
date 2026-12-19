@@ -6,6 +6,7 @@ ctl.py - ตัวคุมบอททุกตัวบนมือถือ (
 ใช้เอง (พิมพ์ในเทอร์มินัล):
   python ctl.py menu                  เมนูเลือกรัน/หยุดบอท (หลังติดตั้งแล้วพิมพ์แค่:  bots)
   python ctl.py start mine            รันบอทขุดแร่          (rock_loop.py run)
+  python ctl.py start tree            รันบอทตัดไม้ Apple Tree (tree_loop.py run)
   python ctl.py start fish            รันบอทตกปลา           (boyfp.py)
   python ctl.py start radar           รันเรดาร์มอนสเตอร์ 1 ครั้ง
   python ctl.py start rec             เริ่มบันทึกเซสชัน (share_debug.py --record)
@@ -53,6 +54,14 @@ BOTS = {
         "log": os.path.join("debug", "bot.log"),
         "group": "game",
         "soft_stop": [PY, "rock_loop.py", "stop"],
+        "allowed": {"--max-rounds": r"\d{1,4}", "--pos": r"\d{3,6},\d{3,6}", "--period": r"day|dawn|night",
+                    "--collect-delay": NUM, "--pick-wait": NUM, "--no-slot1": None, "--dry": None},
+    },
+    "tree": {
+        "cmd": [PY, "tree_loop.py", "run", "--no-countdown"],
+        "log": os.path.join("debug", "bot.log"),
+        "group": "game",
+        "soft_stop": [PY, "tree_loop.py", "stop"],
         "allowed": {"--max-rounds": r"\d{1,4}", "--pos": r"\d{3,6},\d{3,6}", "--period": r"day|dawn|night",
                     "--collect-delay": NUM, "--pick-wait": NUM, "--no-slot1": None, "--dry": None},
     },
@@ -432,6 +441,7 @@ def show_status():
 
 def menu():
     items = [("1", "ขุดแร่ (mine)", lambda: do_start("mine")),
+             ("8", "ตัดไม้ Apple Tree (tree)", lambda: do_start("tree")),
              ("2", "ตกปลา (fish)", lambda: do_start("fish", ["--countdown", "10"])),
              ("3", "เรดาร์มอนสเตอร์ 1 ครั้ง (radar)", lambda: do_start("radar")),
              ("4", "เริ่มบันทึกเซสชัน (rec)", lambda: do_start("rec")),
