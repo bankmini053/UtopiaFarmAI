@@ -2777,6 +2777,7 @@ class RockLoop:
         prev_seen = None                                          # ระยะของก้อนที่ล็อกในก้าวที่แล้ว (ไม่รีเซ็ตหลังเดินเฉียง/หมุนกล้อง)
         walked_last, last_y = False, None
         side_tries = diag_n = diag_bad = 0
+        switch_n = 0
         diag_walked, diag_prev = False, None
         for step in range(APPROACH_MAX_STEPS):
             fr = self.frame()
@@ -2828,6 +2829,19 @@ class RockLoop:
                 ui("📍 ก้อนเดิมหายตอนชิดตัว → ถือว่าถึงแล้ว ลองกดตี")
                 save_event("arrived", fr)
                 return self._arrived(fr)
+            if switch_n < 3 and dist > 150 * fr.sy:                # เดินไปหาก้อนไกล แต่มีก้อนอื่นใกล้ตัวกว่าชัดเจน (เดินผ่านข้างๆ) -> เปลี่ยนมาตีก้อนนั้น
+                cl = [r for r in rocks if r is not tgt and math.hypot(r["base"][0] - tgt["base"][0], r["base"][1] - tgt["base"][1]) > 60 * fr.sx
+                      and math.hypot(r["base"][0] - feet[0], r["base"][1] - feet[1]) < min(0.6 * dist, 230 * fr.sy)]
+                if cl:
+                    nr = min(cl, key=lambda r: math.hypot(r["base"][0] - feet[0], r["base"][1] - feet[1]))
+                    nd = math.hypot(nr["base"][0] - feet[0], nr["base"][1] - feet[1])
+                    switch_n += 1
+                    ui(f"🔀 เจอหินใกล้กว่า (ห่าง {nd:.0f} แทน {dist:.0f}) → เปลี่ยนเป้า")
+                    tgt, dist = nr, nd
+                    dx, dy = tgt["base"][0] - feet[0], tgt["base"][1] - feet[1]
+                    prev_seen = last_dist = last_seg = None
+                    no_prog = stalls = diag_n = diag_bad = 0
+                    diag_prev = None
             prev_seen = dist
             lost, last = 0, tgt["base"]
             last_y = tgt["base"][1]
