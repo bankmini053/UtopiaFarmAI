@@ -2016,16 +2016,33 @@ class Camera:
             log("[กล้อง] ลากแล้วฉากไม่หมุน")
         return sh
 
+    @staticmethod
+    def _sky_frac(img):
+        """สัดส่วนท้องฟ้า(ฟ้า/เมฆขาว) ในครึ่งบนของภาพ — ก้มกล้องถูกทิศต้องไม่เพิ่ม"""
+        h = img.shape[0]
+        hsv = cv2.cvtColor(img[int(h * 0.12):int(h * 0.5)], cv2.COLOR_BGR2HSV)
+        H, S, V = hsv[..., 0], hsv[..., 1], hsv[..., 2]
+        sky = ((H >= 90) & (H <= 130) & (S >= 35) & (V >= 150)) | ((S < 40) & (V > 215))
+        return float(sky.mean())
+
     def tilt_down(self, px=NAME_TILT_PX):
         """ก้มกล้องลง 1 ระยะ (ลากแกนตั้งฉากกับแกนหมุนซ้ายขวา) ทิศวัดเอง: ก้ม = ฉากเลื่อนขึ้น -> คืนระยะที่ลากจริง (มีเครื่องหมาย) หรือ 0 ถ้าทำไม่ได้"""
         pa = "y" if self.axis == "x" else "x"
         sign = getattr(self, "pitch_sign", None) or 1
         for _ in range(2):
-            a = scene_gray(self._snap())
+            im0 = self._snap()
+            a = scene_gray(im0)
             self._drag_axis(sign * px, pa)
             nap(0.35)
-            _, dy, _ = scene_shift(a, scene_gray(self._snap()))
-            log(f"[กล้อง] ก้ม ลาก {sign * px:+d}px -> ฉากขยับแนวตั้ง {dy:+.0f}")
+            im1 = self._snap()
+            _, dy, _ = scene_shift(a, scene_gray(im1))
+            sky0, sky1 = self._sky_frac(im0), self._sky_frac(im1)
+            log(f"[กล้อง] ก้ม ลาก {sign * px:+d}px -> ฉากขยับแนวตั้ง {dy:+.0f} ฟ้า {sky0:.2f}->{sky1:.2f}")
+            if sky1 > sky0 + 0.06:                          # ท้องฟ้าเพิ่ม = เงยขึ้นผิดทิศ -> ลากกลับ ลองทิศตรงข้าม
+                self._drag_axis(-sign * px, pa)
+                nap(0.3)
+                sign = -sign
+                continue
             if dy < -CAM_MIN_SHIFT:
                 self.pitch_sign = sign
                 return sign * px
@@ -3208,7 +3225,7 @@ class RockLoop:
                     return "empty"
                 unread += 1                                  # เลือดเหลือเยอะ (หรือยังไม่เคยอ่านได้) แต่อ่านได้ 0 = อ่านเลือดไม่ได้ ตีต่อ ไม่เหมาว่าหมด
                 log(f"[ตี] อ่านเลือดได้ 0 แต่ยังไม่เห็นรูปมือ/เลือดก่อนหน้า {0 if last_hp is None else last_hp * 100:.0f}% ({unread}/{3 if last_hp is None else 8})")
-                if unread >= (3 if last_hp is None else 8):      # ไม่เคยอ่านเลือดได้เลย (มักไม่ใช่เป้าที่ตีได้ เช่น Stone Mine) เลิกเร็ว
+                if unread >= (10 if time.time() - getattr(self, "_hit_ok_t", 0) < 90 else (3 if last_hp is None else 8)):      # ไม่เคยอ่านเลือดได้เลย (มักไม่ใช่เป้าที่ตีได้ เช่น Stone Mine) เลิกเร็ว
                     ui("⚠️ อ่านเลือดไม่ได้")
                     return "lost"
                 ui("⛏ อ่านเลือดไม่ได้ → ตีต่อ")
@@ -3405,6 +3422,7 @@ class RockLoop:
                 if res == "ore" and getattr(self, "_cur_col", None):
                     self.ore_col = (self._cur_col[0], self._cur_col[1], time.time())     # จำสีแร่ที่ตีโดนจริงไว้เทียบ
                     log(f"[สีแร่] จำ H={self._cur_col[0]:.0f} S={self._cur_col[1]:.0f}")
+                self._hit_ok_t = time.time()                       # ตีโดนแล้ว (แถบเลือดขึ้น) -> ถ้าอ่านเลือดไม่ได้ช่วงสั้นๆ ให้ตีต่อ ไม่ทิ้ง
                 ui("✅ ตีโดน ชื่อตรงแร่" if res == "ore" else "✅ ตีโดน (อ่านชื่อไม่ชัด)")
                 self.report_time("ตีสำเร็จ" if res == "ore" else "ตีสำเร็จ(ชื่อไม่ยืนยัน)")
                 tilt_done = 0
