@@ -2768,6 +2768,27 @@ class RockLoop:
         off = tgt["bbox"][0] + tgt["bbox"][2] / 2.0 - feet[0]
         return fr, tgt, abs(off) <= LANE_HALF * fr.sx
 
+    def rock_color(self, fr, rock):
+        """สีจริงของหิน (H, S มัธยฐานเฉพาะพิกเซลที่เป็นหิน) ใช้แยกแร่ (น้ำเงินอิ่มตัว) ออกจากหินก้อนใหญ่สีเทาที่ไม่ใช่แร่"""
+        try:
+            x, y, w, h = [int(v) for v in rock["bbox"]]
+            x, y = max(0, x), max(0, y)
+            mk = rock_mask(fr.img, self.names, self.profiles)[y:y + h, x:x + w] > 0
+            if mk.sum() < 60:
+                return None
+            hsv = cv2.cvtColor(fr.img[y:y + h, x:x + w], cv2.COLOR_BGR2HSV)[mk]
+            return float(np.median(hsv[:, 0])), float(np.median(hsv[:, 1]))
+        except Exception:
+            return None
+
+    def same_ore_color(self, fr, rock):
+        """สีใกล้เคียงแร่ที่เพิ่งตีโดนจริง (ภายใน 10 นาที) ไหม ถ้ายังไม่เคยตีโดน = ไม่รู้ -> False"""
+        oc = getattr(self, "ore_col", None)
+        if not oc or time.time() - oc[2] > 600:
+            return False
+        c = self.rock_color(fr, rock)
+        return bool(c) and abs(c[0] - oc[0]) <= 5 and abs(c[1] - oc[1]) <= 35
+
     def approach(self, rock):
         """เดินเข้าหาหิน: หินซ้าย/ขวา -> หมุนกล้อง, อยู่กลาง -> เดินตรง, ติดของขวาง -> เบี่ยง, ชิดแล้ว (หินใหญ่บังตัว/หายตอนชิด) -> ตี"""
         d, lost, last = self.dev, 0, rock["base"]
@@ -2831,7 +2852,8 @@ class RockLoop:
                 return self._arrived(fr)
             if switch_n < 3 and dist > 150 * fr.sy:                # เดินไปหาก้อนไกล แต่มีก้อนอื่นใกล้ตัวกว่าชัดเจน (เดินผ่านข้างๆ) -> เปลี่ยนมาตีก้อนนั้น
                 cl = [r for r in rocks if r is not tgt and math.hypot(r["base"][0] - tgt["base"][0], r["base"][1] - tgt["base"][1]) > 60 * fr.sx
-                      and math.hypot(r["base"][0] - feet[0], r["base"][1] - feet[1]) < min(0.6 * dist, 230 * fr.sy)]
+                      and math.hypot(r["base"][0] - feet[0], r["base"][1] - feet[1]) < min(0.6 * dist, 230 * fr.sy)
+                      and self.same_ore_color(fr, r)]
                 if cl:
                     nr = min(cl, key=lambda r: math.hypot(r["base"][0] - feet[0], r["base"][1] - feet[1]))
                     nd = math.hypot(nr["base"][0] - feet[0], nr["base"][1] - feet[1])
@@ -2845,6 +2867,10 @@ class RockLoop:
             prev_seen = dist
             lost, last = 0, tgt["base"]
             last_y = tgt["base"][1]
+            if step % 2 == 0:
+                c_ = self.rock_color(fr, tgt)
+                if c_:
+                    self._cur_col = c_
             seg = seg_dist(fr, tgt["base"])
             last_seg = seg
             span = max(1.0, feet[1] - fr.A("char_head")[1])
@@ -3316,6 +3342,9 @@ class RockLoop:
             res = self.hit_once(rock)
             if res in ("ore", "unknown"):
                 self.stats["ตีสำเร็จ"] += 1
+                if res == "ore" and getattr(self, "_cur_col", None):
+                    self.ore_col = (self._cur_col[0], self._cur_col[1], time.time())     # จำสีแร่ที่ตีโดนจริงไว้เทียบ
+                    log(f"[สีแร่] จำ H={self._cur_col[0]:.0f} S={self._cur_col[1]:.0f}")
                 ui("✅ ตีโดน ชื่อตรงแร่" if res == "ore" else "✅ ตีโดน (อ่านชื่อไม่ชัด)")
                 self.report_time("ตีสำเร็จ" if res == "ore" else "ตีสำเร็จ(ชื่อไม่ยืนยัน)")
                 end = self.chop_until_empty()
