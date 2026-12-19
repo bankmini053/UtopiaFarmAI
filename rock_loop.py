@@ -134,6 +134,7 @@ SEARCH_MAX_ROUNDS = 25
 AFTER_PICK_WAIT = 0.8         # รอหลังกด Pick All ก่อนทำอย่างอื่น
 COLLECT_DELAY = 0.0           # รอกี่วินาทีหลังเลือดหมดก่อนกดปุ่มมือครั้งแรก (ปรับด้วย run --collect-delay)
 PICK_WAIT = 1.5               # กดปุ่มมือแล้วรอกี่วินาทีก่อนเช็กว่าหน้าต่าง Pick All ขึ้นหรือยัง (run --pick-wait)
+PICK_WAIT_MAX = 4.0           # กดมือแล้วรอสูงสุดกี่วินาทีให้มือหาย/Pick All ขึ้น ก่อนกดซ้ำ
 PICK_TRIES = 3                # กดปุ่มมือ/หา Pick All ซ้ำกี่รอบ
 CAM_SCAN_SLICES = 6           # มองหาหิน: หมุนรอบตัวแบ่งกี่ช่วง (6 = ช่วงละ 60°) ซ้าย -> เช็กภาพ -> ซ้าย -> เช็กภาพ
 CAM_SCAN_SHIFT = 850          # ฉากต้องเลื่อนกี่ px ต่อ 1 ช่วง (ประมาณ 60°) ปรับด้วย run --scan-shift
@@ -3073,6 +3074,15 @@ class RockLoop:
             nap(PICK_WAIT)
             fr = self.frame(fast=True)
             pa = find_pick_all(fr)
+            t_end = time.time() + PICK_WAIT_MAX
+            while pa is None and h and find_hand(fr) and time.time() < t_end:   # กดแล้ว รอให้มือหายหรือ Pick All ขึ้นก่อน ไม่กดย้ำ
+                nap(0.4)
+                fr = self.frame(fast=True)
+                pa = find_pick_all(fr)
+            if pa is None and h and find_hand(fr) is None:
+                self.stats["เก็บ"] += 1
+                ui("🎒 เก็บแล้ว (รูปมือหายหลังกด 1 ครั้ง)")
+                return True
             if pa:
                 d.tap(*pa)
                 nap(AFTER_PICK_WAIT)
