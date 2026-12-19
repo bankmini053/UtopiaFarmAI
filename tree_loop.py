@@ -3018,6 +3018,7 @@ class RockLoop:
         blocked = no_prog = stalls = walks = peeks = 0
         last_dist = last_seg = None
         last_inlane, last_t = False, None
+        diag_still = 0
         prev_seen = None                                          # ระยะของก้อนที่ล็อกในก้าวที่แล้ว (ไม่รีเซ็ตหลังเดินเฉียง/หมุนกล้อง)
         walked_last, last_y = False, None
         side_tries = diag_n = diag_bad = 0
@@ -3130,6 +3131,10 @@ class RockLoop:
                 log(f"[เดิน] ก้าว {step + 1}: หินอยู่ด้าน{side} (เยื้อง {off:+.0f}px) ห่าง {dist:.0f}px")
                 if diag_prev is not None:                                  # อ่านผลหลังเดินเฉียงทุกก้าว: ระยะเพิ่มขึ้นติดกัน 2 ก้าว = ไปผิดทาง/เลยหิน เลิกเดินเฉียง ไปหมุนกล้องแทน
                     diag_bad = diag_bad + 1 if dist > diag_prev + 8 * fr.sy else 0
+                    diag_still = diag_still + 1 if abs(dist - diag_prev) < 5 * fr.sy else 0      # เดินแล้วระยะไม่เปลี่ยน = ติดสิ่งกีดขวาง
+                    if diag_still >= 3:
+                        ui("🚧 เดินเฉียงแล้วไม่ขยับ (ติดหิน/ต้นไม้) → เปลี่ยนวิธี หมุนกล้อง")
+                        diag_n, diag_still = DIAG_MAX, 0
                     log(f"[เดิน] หลังเดินเฉียง ระยะ {diag_prev:.0f}->{dist:.0f} เยื้อง {off:+.0f}")
                     if diag_bad >= 2:
                         diag_n = DIAG_MAX
