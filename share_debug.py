@@ -124,6 +124,13 @@ def collect():
         for f in ring:
             shutil.copy2(f, os.path.join(WORK, "snaps", os.path.basename(f)))
         n += len(ring)
+    shutil.rmtree(os.path.join(WORK, "events"), ignore_errors=True)
+    ev = sorted(glob.glob(os.path.join(DEBUG, "events", "*.jpg")), key=os.path.getmtime)[-30:]
+    if ev:
+        os.makedirs(os.path.join(WORK, "events"), exist_ok=True)
+        for f in ev:
+            shutil.copy2(f, os.path.join(WORK, "events", os.path.basename(f)))
+        n += len(ev)
     log = os.path.join(DEBUG, "bot.log")
     if os.path.exists(log):
         with open(os.path.join(WORK, "bot.log"), "w", encoding="utf-8") as f:
