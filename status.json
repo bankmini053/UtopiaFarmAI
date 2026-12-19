@@ -1,0 +1,22 @@
+{
+ "time": "2026-12-20 00:21:52",
+ "git": "6543844 Merge pull request #54 from bankmini053/fix44",
+ "running": {
+  "rec": {
+   "pid": 43185,
+   "up_s": 706,
+   "args": [
+    "--max-min",
+    "25"
+   ]
+  },
+  "mine": {
+   "pid": 43347,
+   "up_s": 694,
+   "args": []
+  }
+ },
+ "last_cmd": null,
+ "last_result": "เริ่ม mine แล้ว (pid 43347)",
+ "agent_pid": 47542
+}
