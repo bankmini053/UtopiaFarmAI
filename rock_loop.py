@@ -2669,6 +2669,7 @@ class RockLoop:
         """หมุนกล้องให้หินที่ล็อกเข้ามาอยู่ในเส้น (กลางจอ ±LANE_IN) หมุนเต็มระยะที่เยื้อง ไม่หมุนสั้น
         -> (frame, หินก้อนที่ล็อก หรือ None ถ้าเสียเป้า, อยู่ในเส้นแล้วไหม)"""
         prev, flips = None, 0
+        eff = getattr(self, "lane_eff", 1.0)                        # หินใกล้ขยับในภาพมากกว่าฉากไกล (parallax): เรียนรู้ว่าหินขยับกี่เท่าของที่สั่ง
         for i in range(ALIGN_MAX_TURNS):
             feet = fr.A("char_feet")
             off = tgt["bbox"][0] + tgt["bbox"][2] / 2.0 - feet[0]
@@ -2681,8 +2682,12 @@ class RockLoop:
                 return fr, tgt, True
             prev = off
             log(f"[หมุน] หินอยู่ห่าง {abs(off) / (STRIP_W * fr.sx):.1f} ช่อง ({'ซ้าย' if off < 0 else 'ขวา'})")
-            cmd = max(-ALIGN_STEP_CAP, min(ALIGN_STEP_CAP, -off * gain))
-            sh = self.cam.turn_by(cmd, ms=SMOOTH_DRAG_MS) or 0.0
+            cmd = max(-ALIGN_STEP_CAP, min(ALIGN_STEP_CAP, -off * gain / eff))
+            try:
+                sh = self.cam.turn_by(cmd, ms=SMOOTH_DRAG_MS) or 0.0
+            except Exception as e:                                 # วัดฉากพลาด (จับภาพ/คำนวณไม่ได้) อย่าให้บอทล้ม
+                log(f"[หมุน] วัดฉากพลาด {type(e).__name__}: {e} -> สมมติขยับตามสั่ง")
+                sh = 0.0
             if abs(sh) < 4:                                      # วัดฉากขยับไม่ได้ (พื้นเรียบ) สมมติว่าขยับตามสั่ง
                 sh = cmd * 0.8
             exp = (tgt["base"][0] + sh, tgt["base"][1])
@@ -2695,6 +2700,11 @@ class RockLoop:
             tgt = cand[0]
             off2 = tgt["bbox"][0] + tgt["bbox"][2] / 2.0 - fr.A("char_feet")[0]
             log(f"[หมุน] ครั้ง {i + 1}: สั่ง {cmd:+.0f} ฉากขยับ {sh:+.0f} เยื้องเหลือ {off2:+.0f}")
+            if abs(cmd) >= 25:
+                e_obs = (off2 - off) / cmd                             # หินขยับกี่ px ต่อที่สั่ง 1 px (ถ้ากลับทิศ/เลย = ค่าใหญ่)
+                if e_obs > 0.3:
+                    eff = max(0.6, min(4.0, 0.5 * eff + 0.5 * e_obs))
+                    self.lane_eff = eff
             save_live(draw_track(fr, rr, tgt, off2, abs(off2) <= LANE_IN * fr.sx, math.hypot(*(np.array(tgt["base"]) - np.array(fr.A("char_feet"))))))
         feet = fr.A("char_feet")
         off = tgt["bbox"][0] + tgt["bbox"][2] / 2.0 - feet[0]
@@ -3218,7 +3228,18 @@ class RockLoop:
             r = self.stats["รอบ"]
             ui(f"━━ รอบ {r} │ ตี {self.stats['ตีสำเร็จ']} │ เก็บ {self.stats['เก็บ']} │ บ้าน {self.stats['กลับบ้านสำเร็จ']} ━━")
             self.go_search()
-            ok = self.mine_one()
+            try:
+                ok = self.mine_one()
+            except Exception as e:                                 # error แปลกๆ: เก็บรายละเอียดลงล็อกแล้วเริ่มรอบใหม่ (ซ้ำเกิน 5 ครั้งติดถึงหยุด)
+                import traceback
+                self.err_streak = getattr(self, "err_streak", 0) + 1
+                log("[พัง] " + "".join(traceback.format_exception(type(e), e, e.__traceback__))[-1500:])
+                ui(f"⚠️ เกิดข้อผิดพลาด {type(e).__name__}: {str(e)[:60]} → เริ่มรอบใหม่ ({self.err_streak}/5)")
+                if self.err_streak >= 5:
+                    raise
+                nap(1.0)
+                continue
+            self.err_streak = 0
             if ok:
                 self.go_search()
                 self.go_box()
