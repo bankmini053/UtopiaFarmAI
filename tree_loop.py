@@ -184,7 +184,7 @@ ALIGN_MAX_TURNS = 14          # หมุนกล้องปรับเข้
 ALIGN_GAIN = 1.0             # หมุนทีละ 85% ของที่เยื้อง กันหมุนเลยเป้า
 VIZ = True                    # เซฟภาพ debug/live.jpg ขีดเส้นแดง/เขียวแสดงเป้าที่ล็อก (ปิดด้วย run --no-viz)
 NAME_TILT = True              # อ่านชื่อไม่ได้ -> ก้มกล้องลง 1 ระยะแล้วอ่านใหม่ แล้วเงยกลับที่เดิม
-DAY_TILT = True               # กลางวัน/เช้ามืด: ก้มกล้องลง 1 ระยะก่อนตี (แถบชื่อ/เลือดไม่จางไปกับท้องฟ้า) เงยกลับหลังตีเสร็จ
+DAY_TILT = False               # กลางวัน/เช้ามืด: ก้มกล้องลง 1 ระยะก่อนตี (แถบชื่อ/เลือดไม่จางไปกับท้องฟ้า) เงยกลับหลังตีเสร็จ
 NAME_TILT_PX = 140            # ระยะลากก้มกล้อง (px) ต่อ 1 ระยะ
 BAR_LOST_RETRY = 3            # แถบเป้าหายตอนเลือดยังเหลือเยอะ: ตีต่ออีกกี่ครั้งก่อนสรุปว่าหลุดเป้า
 LOST_NEAR_PIX = 3500          # หินหายตอนเข้าใกล้: ต้องมีสีหินรอบตัวอย่างน้อยเท่านี้ถึงนับว่า 'หินบังกล้อง' (ไม่งั้น = เห็นผิด)
@@ -2019,6 +2019,7 @@ class Camera:
     @staticmethod
     def _sky_frac(img):
         """สัดส่วนท้องฟ้า(ฟ้า/เมฆขาว) ในครึ่งบนของภาพ — ก้มกล้องถูกทิศต้องไม่เพิ่ม"""
+        img = getattr(img, "img", img)                      # รับได้ทั้งภาพและ Frame
         h = img.shape[0]
         hsv = cv2.cvtColor(img[int(h * 0.12):int(h * 0.5)], cv2.COLOR_BGR2HSV)
         H, S, V = hsv[..., 0], hsv[..., 1], hsv[..., 2]
@@ -2032,11 +2033,21 @@ class Camera:
         for _ in range(2):
             im0 = self._snap()
             a = scene_gray(im0)
+            try:
+                sky0 = self._sky_frac(im0)
+            except Exception:
+                sky0 = 0.0
             self._drag_axis(sign * px, pa)
             nap(0.35)
-            im1 = self._snap()
-            _, dy, _ = scene_shift(a, scene_gray(im1))
-            sky0, sky1 = self._sky_frac(im0), self._sky_frac(im1)
+            try:
+                im1 = self._snap()
+                _, dy, _ = scene_shift(a, scene_gray(im1))
+                sky1 = self._sky_frac(im1)
+            except Exception as e:                           # พลาดกลางทาง: ลากกลับ ไม่ทิ้งกล้องก้มค้าง
+                log(f"[กล้อง] วัดตอนก้มพลาด {e} -> ลากกลับ")
+                self._drag_axis(-sign * px, pa)
+                nap(0.3)
+                return 0
             log(f"[กล้อง] ก้ม ลาก {sign * px:+d}px -> ฉากขยับแนวตั้ง {dy:+.0f} ฟ้า {sky0:.2f}->{sky1:.2f}")
             if sky1 > sky0 + 0.06:                          # ท้องฟ้าเพิ่ม = เงยขึ้นผิดทิศ -> ลากกลับ ลองทิศตรงข้าม
                 self._drag_axis(-sign * px, pa)
