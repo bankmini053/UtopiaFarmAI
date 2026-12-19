@@ -1341,9 +1341,9 @@ def name_verdict(text, period, strict=None):
         return "unknown"
     words = [w for w in text.replace("|", " ").split() if w]
     segs = [g.lower() for g in text.split("|")]
-    n_stone = sum(1 for g in segs if any(difflib.SequenceMatcher(None, "stone", w).ratio() >= 0.7 for w in g.replace("_", " ").split()))
+    n_stone = sum(1 for g in segs if any(difflib.SequenceMatcher(None, "stone", w).ratio() >= 0.8 for w in g.replace("_", " ").split()))
     n_iron = sum(1 for g in segs if any(difflib.SequenceMatcher(None, "iron", w).ratio() >= 0.75 for w in g.replace("_", " ").split()))
-    if n_stone and n_stone >= n_iron:
+    if n_stone and n_stone > n_iron:
         return "bad"                                    # ชื่อ Stone Mine = หินธรรมดา ไม่ใช่แร่ (โหวตตามจำนวนรอบ OCR ที่อ่านได้)
     close = lambda k, thr: k in text or any(difflib.SequenceMatcher(None, k, w).ratio() >= thr for w in words)
     if any(close(b, 0.75) for b in NAME_BLOCKLIST):
@@ -3035,8 +3035,8 @@ class RockLoop:
             if bar["engaged"]:
                 name = read_target_name(fr, bar)
                 v = name_verdict(name, self.period)
-                if v == "unknown" and NAME_TILT and self.cam.ok:
-                    v, name = self.reread_name_tilted(name, v)
+                if NAME_TILT and self.cam.ok and (v == "unknown" or (v == "bad" and self.period != "night")):
+                    v, name = self.reread_name_tilted(name, v)   # ตีโดนแล้ว (แถบเลือดขึ้น) แต่ชื่อไม่ชัด/อ่านว่าไม่ใช่แร่ตอนกลางวัน -> ก้มกล้องอ่านซ้ำก่อนตัดสิน
                 short = (name.split("|")[0].strip() or "?")[:14]
                 ui(f"⚔️ ตี: {short.title()} เลือด {bar['hp'] * 100:.0f}%")
                 log(f"[ตี] ชื่อที่อ่านได้ '{name}' -> {v}")
