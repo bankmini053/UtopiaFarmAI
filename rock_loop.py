@@ -127,7 +127,7 @@ TOUCH_EVENT_DEVICE = "/dev/input/event0"   # อุปกรณ์สัมผ�
 HOLD_MS = 1200                # กดค้างดาบครั้งละ
 HIT_TIMEOUT = 150             # ตีหินก้อนเดียวไม่เกินกี่วินาที
 HP_NO_DROP_RETRY = 2          # เลือดไม่ลดกี่รอบติดกัน -> ขยับเข้าไปอีกนิดแล้วกดใหม่
-TIRED_REST_SEC = 12           # รอสแตมิน่าฟื้น
+TIRED_REST_SEC = 0            # พักตอนขึ้น 'เหนื่อย' กี่วินาที (0 = ไม่พัก ตีต่อเลย)
 STEP_MS_MIN, STEP_MS_MAX = 300, 750
 NEAR_TRUST_DIST = 170          # ใช้ 'สีหินรอบตัวเยอะ = ชิดแล้ว' ได้ก็ต่อเมื่อหินที่เห็นอยู่ไม่เกินระยะนี้ (กันนับพื้น/ตัวละครผิด)
 WALK_MS_PER_PX = 18            # เดินเข้าหาหินตอนตีไม่โดน: ms ต่อ px ที่ยังขาด (ตัวละครเดินช้า ~55px/วิ)
@@ -1443,10 +1443,17 @@ def pickaxe_state(fr):
     if roi.size == 0:
         return "unknown"
     H, S, V = [cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)[..., i] for i in range(3)]
-    if ((H >= 40) & (H <= 90) & (S > 130) & (V > 120)).sum() >= 6:
+    green = int(((H >= 40) & (H <= 90) & (S > 130) & (V > 120)).sum())
+    orange = int(((H >= 10) & (H <= 34) & (S > 130) & (V > 120)).sum())
+    red = int((((H <= 9) | (H >= 171)) & (S > 130) & (V > 130)).sum())
+    if green >= 6 and green >= orange:
         return "ok"
-    if ((((H <= 9) | (H >= 171)) & (S > 130) & (V > 130)).sum()) >= 6:
+    if red >= 6:
         return "broken"
+    if orange >= 8:
+        return "low"                                         # แถบส้ม = ความทนทานใกล้หมด ซ่อมก่อนจะกลายเป็นมือเปล่า
+    if green + orange + red < 3 and float(V.mean()) > 40:
+        return "empty"                                       # ไม่มีแถบเลย = ความทนทาน 0
     return "unknown"
 
 
@@ -3122,14 +3129,26 @@ class RockLoop:
         while time.time() - t0 < HIT_TIMEOUT:
             fr = self.frame(fast=True)
             if banner_present(fr):
-                ui(f"😮‍💨 เหนื่อย พัก {TIRED_REST_SEC}วิ")
-                nap(TIRED_REST_SEC)
+                if TIRED_REST_SEC > 0:
+                    ui(f"😮‍💨 เหนื่อย พัก {TIRED_REST_SEC}วิ")
+                    nap(TIRED_REST_SEC)
+                    continue
+                nap(0.4)                                          # ไม่พัก: รอแถบข้อความหายแล้วตีต่อเลย
                 continue
             self.eat_if_hungry(fr)
-            if pickaxe_state(fr) == "broken":                     # ขวานแดงระหว่างตี: ยืนยันอีกรอบ แล้วซ่อมทันที (ซ่อมเสร็จตีต่อได้เลย ไม่ต้องกดช่องขวานอีก)
+            if pickaxe_state(fr) == "empty":
+                self._empty_n = getattr(self, "_empty_n", 0) + 1
+                if self._empty_n >= 3:                           # ไม่มีแถบความทนทานติดกัน 3 ครั้ง = ขวานพัง (0) -> ซ่อม
+                    self._empty_n = 0
+                    ui("🔧 ไม่เห็นแถบความทนทาน (ขวานพัง/มือเปล่า?) → ซ่อมแล้วตีต่อ")
+                    self.repair_pickaxe()
+                    continue
+            else:
+                self._empty_n = 0
+            if pickaxe_state(fr) in ("broken", "low"):                     # ขวานแดง/ส้มระหว่างตี: ยืนยันอีกรอบ แล้วซ่อมทันที (ซ่อมเสร็จตีต่อได้เลย ไม่ต้องกดช่องขวานอีก)
                 nap(0.3)
                 fr = self.frame(fast=True)
-                if pickaxe_state(fr) == "broken":
+                if pickaxe_state(fr) in ("broken", "low"):
                     ui("🔧 ขวานแดงระหว่างตี → ซ่อมแล้วตีต่อ")
                     self.repair_pickaxe()
                     continue
@@ -3208,7 +3227,7 @@ class RockLoop:
                     ui("⚠️ ตีแล้วเลือดไม่ลด")
                     save_event("hp_stuck", fr)
                     return "stuck"
-                if pickaxe_state(fr) == "broken":
+                if pickaxe_state(fr) in ("broken", "low", "empty"):
                     self.repair_pickaxe()
                     continue
                 ui("⛏ เลือดไม่ลด ขยับเข้าไปอีกนิด")
@@ -3345,7 +3364,7 @@ class RockLoop:
                 d.tap(*fr.A("repair_close"))                     # ยังค้างอยู่ ปิดหน้าต่าง
                 nap(REPAIR_WAIT)
                 fr = self.frame(guard=False, fast=True)
-            if pickaxe_state(fr) != "broken":
+            if pickaxe_state(fr) not in ("broken", "low", "empty"):
                 ui("🔧 ซ่อมขวานแล้ว")
                 return True
         raise Stop("ซ่อมขวานไม่สำเร็จ (ไม้ไม่พอ?)")
@@ -3361,7 +3380,7 @@ class RockLoop:
 
     def mine_one(self):
         self.eat_if_hungry(force=True)
-        if pickaxe_state(self.frame(guard=False, fast=True)) == "broken":
+        if pickaxe_state(self.frame(guard=False, fast=True)) in ("broken", "low", "empty"):
             self.repair_pickaxe()
         for k in range(ROCK_TRIES_PER_ROUND):
             rock = self.nearby_target() if (NEARBY_FIRST and k == 0 and self.stats["ตีสำเร็จ"] > 0 and self.cam.ok) else None
