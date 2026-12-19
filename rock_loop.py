@@ -1528,7 +1528,8 @@ SEARCH_LOOK_WAIT = 0.6
 
 # ไอคอนที่ผู้ใช้เก็บไว้ (รูปหินตามช่วงเวลา + รูปมือ) ชื่อไฟล์ไม่ต้องบอกช่วงเวลา บอทจัดกลุ่มจากสีให้เอง
 ICONS_DIR = os.path.expanduser("~/UtopiaFarmAI/icons")
-ROCK_ICON_PATTERNS = ["*rock*", "*stone*", "*หิน*", "*ore*", "*mine*"]    # ไฟล์ใน ICONS_DIR ที่ถือเป็นรูปหิน
+ROCK_ICON_PATTERNS = ["*rock*", "*stone*", "*หิน*", "*ore*", "dawn_*", "day_*", "night_*"]    # ไฟล์ใน ICONS_DIR ที่ถือเป็นรูปหิน
+ROCK_ICON_EXCLUDE = {"iron_mine.png"}                 # iron_mine.png = รูปตัวหนังสือชื่อบนแถบเป้า (ไม่ใช่หิน) ห้ามเอามาเป็นสีหิน
 ROCK_ICON_PERIOD = {}          # บังคับช่วงเวลาของไฟล์ เช่น {"rock_night.png": "night"}
 HAND_ICON_PATTERNS = ["*hand*", "*มือ*", "*pickup*"]
 HAND_THRESHOLD = 0.6           # คะแนนจับไอคอนมือ (ทดสอบ: เห็นมือ 0.87-1.0 / ไม่เห็น <= 0.51)
@@ -1589,10 +1590,14 @@ def load_profiles(verbose=True):
     groups = {p: [] for p in PERIODS}
     names = {p: [] for p in PERIODS}
     for f in _match_files(ICONS_DIR, ROCK_ICON_PATTERNS):
+        if os.path.basename(f) in ROCK_ICON_EXCLUDE:
+            continue
         im = cv2.imread(f)
         if im is None:
             continue
-        p = ROCK_ICON_PERIOD.get(os.path.basename(f)) or classify_icon(im)
+        bn = os.path.basename(f).lower()
+        pre = next((q for q in PERIODS if bn.startswith(q + "_") or bn.startswith("rock_" + q + "_")), None)   # ชื่อไฟล์ขึ้นต้นช่วงเวลา = บังคับช่วงนั้น
+        p = ROCK_ICON_PERIOD.get(os.path.basename(f)) or pre or classify_icon(im)
         groups[p].append(_rock_pixels(im))
         names[p].append(os.path.basename(f))
     for p in PERIODS:
