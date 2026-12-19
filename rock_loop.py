@@ -140,7 +140,7 @@ COLLECT_DELAY = 1.2           # รอกี่วินาทีหลังเ
 COLLECT_TAP_GAP = 0.45         # กดมือครั้งแรกกับครั้งที่สองห่างกันกี่วินาที
 PICK_WAIT = 1.5               # กดปุ่มมือแล้วรอกี่วินาทีก่อนเช็กว่าหน้าต่าง Pick All ขึ้นหรือยัง (run --pick-wait)
 PICK_WAIT_MAX = 4.0           # กดมือแล้วรอสูงสุดกี่วินาทีให้มือหาย/Pick All ขึ้น ก่อนกดซ้ำ
-PICK_TRIES = 3                # กดปุ่มมือ/หา Pick All ซ้ำกี่รอบ
+PICK_TRIES = 4                # กดปุ่มมือ/หา Pick All ซ้ำกี่รอบ
 CAM_SCAN_SLICES = 6           # มองหาหิน: หมุนรอบตัวแบ่งกี่ช่วง (6 = ช่วงละ 60°) ซ้าย -> เช็กภาพ -> ซ้าย -> เช็กภาพ
 CAM_SCAN_SHIFT = 850          # ฉากต้องเลื่อนกี่ px ต่อ 1 ช่วง (ประมาณ 60°) ปรับด้วย run --scan-shift
 SWEEP_STEPS = 5               # เดินติด: หมุนกล้องไปขวาทีละนิดกี่ก้าวเพื่อดูว่าชิดหินแล้วหรือยัง (แล้วหมุนกลับที่เดิม)
@@ -1496,7 +1496,7 @@ def find_hand(fr):
             union = float(((blob > 0) | (t > 127)).sum())
             iou = max(iou, float(((blob > 0) & (t > 127)).sum()) / union if union else 0.0)
         sat = float(hsv[y:y + h, x:x + w, 1][lab[y:y + h, x:x + w] == i].mean())     # มือขาวบริสุทธิ์ (เมฆ/ฟ้ามีสีอมฟ้า)
-        if iou >= 0.70 and sat <= 22 and (best is None or iou > best[0]):
+        if iou >= 0.60 and sat <= 32 and (best is None or iou > best[0]):
             best = (iou, x1 + x + w // 2, y1 + y + h // 2)
     return (best[1], best[2]) if best else None
 
@@ -3285,6 +3285,8 @@ class RockLoop:
             if k > 0 and seen and not h and find_pick_all(fr) is None:
                 break                                            # รูปมือหายแล้ว = ไม่มีของเหลือ
             hp_ = h or fr.A("hand_guess")
+            jit = [(0, 0), (-28, -18), (0, -26), (-30, 0)][k % 4] if k else (0, 0)   # กดพลาดรอบแรก -> ขยับจุดกดเล็กน้อยรอบถัดไป
+            hp_ = (int(hp_[0] + jit[0] * fr.sx), int(hp_[1] + jit[1] * fr.sy))
             d.tap(*hp_)                                          # กดรูปมือ 2 ครั้ง (ห่างกัน COLLECT_TAP_GAP) จนแร่หาย
             nap(COLLECT_TAP_GAP)
             d.tap(*hp_)
@@ -3298,7 +3300,7 @@ class RockLoop:
                 nap(0.4)
                 fr = self.frame(fast=True)
                 pa = find_pick_all(fr)
-            if pa is None and h and find_hand(fr) is None:
+            if pa is None and h and find_hand(fr) is None and (nap(0.6) or True) and find_hand(self.frame(fast=True)) is None:
                 self.stats["เก็บ"] += 1
                 ui("🎒 เก็บแล้ว (รูปมือหายหลังกด 1 ครั้ง)")
                 return True
