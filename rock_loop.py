@@ -2019,6 +2019,7 @@ class Camera:
     @staticmethod
     def _sky_frac(img):
         """สัดส่วนท้องฟ้า(ฟ้า/เมฆขาว) ในครึ่งบนของภาพ — ก้มกล้องถูกทิศต้องไม่เพิ่ม"""
+        img = getattr(img, "img", img)                      # รับได้ทั้งภาพและ Frame
         h = img.shape[0]
         hsv = cv2.cvtColor(img[int(h * 0.12):int(h * 0.5)], cv2.COLOR_BGR2HSV)
         H, S, V = hsv[..., 0], hsv[..., 1], hsv[..., 2]
@@ -2032,11 +2033,21 @@ class Camera:
         for _ in range(2):
             im0 = self._snap()
             a = scene_gray(im0)
+            try:
+                sky0 = self._sky_frac(im0)
+            except Exception:
+                sky0 = 0.0
             self._drag_axis(sign * px, pa)
             nap(0.35)
-            im1 = self._snap()
-            _, dy, _ = scene_shift(a, scene_gray(im1))
-            sky0, sky1 = self._sky_frac(im0), self._sky_frac(im1)
+            try:
+                im1 = self._snap()
+                _, dy, _ = scene_shift(a, scene_gray(im1))
+                sky1 = self._sky_frac(im1)
+            except Exception as e:                           # พลาดกลางทาง: ลากกลับ ไม่ทิ้งกล้องก้มค้าง
+                log(f"[กล้อง] วัดตอนก้มพลาด {e} -> ลากกลับ")
+                self._drag_axis(-sign * px, pa)
+                nap(0.3)
+                return 0
             log(f"[กล้อง] ก้ม ลาก {sign * px:+d}px -> ฉากขยับแนวตั้ง {dy:+.0f} ฟ้า {sky0:.2f}->{sky1:.2f}")
             if sky1 > sky0 + 0.06:                          # ท้องฟ้าเพิ่ม = เงยขึ้นผิดทิศ -> ลากกลับ ลองทิศตรงข้าม
                 self._drag_axis(-sign * px, pa)
