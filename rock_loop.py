@@ -75,6 +75,7 @@ ANCHORS = {
     "camera_start":  (929, 360),    # จุดเริ่มลากกล้อง (เท่ากับที่ลากจริง)
     "pickaxe_slot":  (370, 676),    # ช่องของที่ 1 = ที่ขุด (กดตอนขวานแดง = เปิดหน้าซ่อม)
     "repair_btn":    (605, 513),    # ปุ่ม Fix (ซ่อมเสร็จจะเปลี่ยนเป็น Equip Now ตำแหน่งเดิม)
+    "warp_slot":     (799, 676),    # ช่องของที่ 7 = หินวาร์ปกลับบ้าน (กดตอนกระเป๋าเต็ม)
     "food_slot":     (441, 676),    # ช่องของที่ 2 บนแถบไอเทม = อาหาร (กด 1 ครั้งตอนหลอดอาหาร/น้ำเหลือ 0)
     "repair_close":  (808, 172),    # ปุ่ม X ปิดหน้าซ่อม
 }
@@ -2654,21 +2655,17 @@ class RockLoop:
         return True
 
     def go_bag_box(self):
-        """กระเป๋าเต็ม (วงแหวนเหลือง) -> เดินไป BAG_BOX_COORD แล้วหยุดรอผู้ใช้เคลียร์ของ"""
-        ui(f"🎒 กระเป๋าเต็ม → เดินไปกล่อง {BAG_BOX_COORD[0]},{BAG_BOX_COORD[1]}")
+        """กระเป๋าเต็ม (วงแหวนเหลือง) -> กดหินวาร์ปกลับบ้าน แล้วหยุดรอผู้ใช้เคลียร์ของ"""
+        ui("🎒 กระเป๋าเต็ม → กดหินวาร์ปกลับบ้าน")
         try:
-            ok = self.nav.goto(BAG_BOX_COORD, BAG_BOX_TOL, "กล่อง", max_steps=5)      # เดินแค่ 5 ก้าว (อ่านพิกัดช้า/เพี้ยน) ใกล้เคียงพอ แล้วหยุดรอผู้ใช้
+            fr = self.frame(guard=False, fast=True)
+            self.dev.tap(*fr.A("warp_slot"))
+            nap(14.0)                                              # รอร่ายวาร์ป
         except Stop:
             raise
         except Exception as e:
-            log(f"[กล่อง] เดินผิดพลาด {e!r}")
-            ok = False
-        c = None
-        try:
-            c = self.nav.read_stable()
-        except Exception:
-            pass
-        raise Stop(f"กระเป๋าเต็ม — {'ถึงกล่องแล้ว' if ok else 'เดินไปกล่องไม่ถึง'} (พิกัด {c[0] if c else '?'},{c[1] if c else '?'}) รอเคลียร์ของ")
+            log(f"[วาร์ป] กดผิดพลาด {e!r}")
+        raise Stop("กระเป๋าเต็ม — กดหินวาร์ปกลับบ้านแล้ว รอเคลียร์ของ")
 
     def go_box(self):
         if not self.box_pt:
