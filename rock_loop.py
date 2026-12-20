@@ -1605,7 +1605,7 @@ BOX_COORD = None               # (x, y) พิกัดกล่อง(บ้า
 GOTO_TOL = 5                   # ถึงพิกัดเมื่อห่างไม่เกินกี่หน่วย
 BOX_TOL = 4
 BAG_BOX_COORD = (6349, 13447)  # กระเป๋าเต็ม -> เดินไปพิกัดนี้ (ใกล้เคียงพอ) แล้วหยุดรอผู้ใช้เคลียร์
-BAG_BOX_TOL = 6
+BAG_BOX_TOL = 22
 GOTO_MAX_STEPS = 60
 LEASH = 45                     # หาหินแล้วเดินหลุดจากจุดมองหาเกินกี่หน่วย -> กลับไปจุดมองหาก่อน
 CAL_MS = 1200                  # เดินทดสอบเพื่อเรียนรู้ทิศ (พิกัด<->จอย) ครั้งละกี่ ms
@@ -2284,7 +2284,7 @@ class Nav:
             a = (d[0] * r[1] - r[0] * d[1]) / det           # ส่วนที่ต้องเดินหน้า
             b = (f[0] * d[1] - d[0] * f[1]) / det           # ส่วนที่ต้องเดินขวา
             gain = 0.8 if dist > 4 * tol else 0.6           # ใกล้เป้าเดินสั้นลง ไม่เลยเป้า
-            ms = int(min(1800, max(250, gain * dist / max(self.speed, 1e-6))))
+            ms = int(min(1800, max(120, gain * dist / max(self.speed, 1e-6))))
             self.dev.joystick(b, -a, ms)
             prev = (pos, ms)
             if best is not None and dist >= best - 0.5:
