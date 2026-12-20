@@ -1608,7 +1608,8 @@ BOX_TOL = 4
 BAG_BOX_COORD = (6349, 13447)  # กระเป๋าเต็ม -> เดินไปพิกัดนี้ (ใกล้เคียงพอ) แล้วหยุดรอผู้ใช้เคลียร์
 BAG_BOX_TOL = 22
 GOTO_MAX_STEPS = 60
-LEASH = 45                     # หาหินแล้วเดินหลุดจากจุดมองหาเกินกี่หน่วย -> กลับไปจุดมองหาก่อน
+TOWN_X_MIN = 6351              # x ต่ำกว่านี้ = เขตเมือง/อาคาร ห้ามเดินสุ่มเข้า
+LEASH = 24                     # หาหินแล้วเดินหลุดจากจุดมองหาเกินกี่หน่วย -> กลับไปจุดมองหาก่อน
 CAL_MS = 1200                  # เดินทดสอบเพื่อเรียนรู้ทิศ (พิกัด<->จอย) ครั้งละกี่ ms
 COORD_SETTLE = 1.2             # รอพิกัดบนจอ "ดีเล" ก่อนอ่านหลังเดิน (วินาที)
 ROCKS_PER_VISIT = 6            # ไม่เจอหินกี่รอบ(เดินสุ่ม) แล้วกลับไปจุดมองหาใหม่
@@ -2850,10 +2851,10 @@ class RockLoop:
                         return far
             ui(f"🔎 ไม่เจอ เดินสุ่ม ({rnd + 1}/{ROCKS_PER_VISIT})")
             self.explore()
-            if self.search_pt and self.nav.last:      # กันเดินไกลจากจุดมองหาเกินไป
+            if self.search_pt:                        # กันเดินไกลจากจุดมองหาเกินไป / กันเข้าเขตเมือง
                 c = read_coords_once(self.dev.grab())
-                if c and math.hypot(c[0] - self.search_pt[0], c[1] - self.search_pt[1]) > LEASH:
-                    ui("📍 ไกลเกิน กลับจุดมองหา")
+                if c and (math.hypot(c[0] - self.search_pt[0], c[1] - self.search_pt[1]) > LEASH or c[0] < TOWN_X_MIN):
+                    ui(f"📍 ไกล/เข้าเขตเมือง ({c[0]},{c[1]}) กลับจุดมองหา")
                     self.go_search()
         return None
 
