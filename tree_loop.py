@@ -1610,6 +1610,7 @@ BOX_TOL = 4
 BAG_BOX_COORD = (6349, 13447)  # กระเป๋าเต็ม -> เดินไปพิกัดนี้ (ใกล้เคียงพอ) แล้วหยุดรอผู้ใช้เคลียร์
 BAG_BOX_TOL = 22
 GOTO_MAX_STEPS = 60
+MAX_ROCK_GREF = 330            # ไม่ไล่ตามแร่ที่ไกลกว่านี้ (ไกล = เดินหลุดจุดขุดไปเมือง/ป่า) เห็นแต่ไกลให้หมุน/เดินสุ่มสั้นๆ แทน
 PULL_BACK = 10**9                 # ต้นรอบ: ห่างจุดขุดเกินนี้ -> เดินกลับ
 TOWN_X_MIN = -1              # x ต่ำกว่านี้ = เขตเมือง/อาคาร ห้ามเดินสุ่มเข้า
 LEASH = 10**9                     # หาหินแล้วเดินหลุดจากจุดมองหาเกินกี่หน่วย -> กลับไปจุดมองหาก่อน
@@ -2731,7 +2732,7 @@ class RockLoop:
     def _rocks_now(self):
         fr = self.frame()
         rocks, _ = self.rocks_in(fr)
-        return sorted((r for r in rocks if not self.blacklisted(r)), key=rock_rank)
+        return sorted((r for r in rocks if not self.blacklisted(r) and float(r.get("gref", r["dist"])) <= MAX_ROCK_GREF), key=rock_rank)
 
     def scan360(self):
         """หมุนรอบตัวแบ่ง CAM_SCAN_SLICES ช่วง: เช็กภาพ -> หมุนซ้าย -> เช็กภาพ ...
