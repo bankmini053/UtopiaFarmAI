@@ -2821,24 +2821,30 @@ class RockLoop:
             rock = self.scan360()
             if k_report(self, rnd, rock):
                 return rock
-            if self.cam.ok:                                      # ไม่เจอแร่ใกล้ตัว: เงยกล้องขึ้นมองไกลก่อน (แร่อาจอยู่ไกล) เจอแล้วเดินหน้าไปทางนั้น
-                try:
-                    up = self.cam.tilt_up()
-                except Exception as e:
-                    log(f"[กล้อง] เงยกล้องพลาด {e}")
-                    up = 0
-                if up:
-                    ui("🎥 ไม่เจอแร่ใกล้ตัว → เงยกล้องมองไกล")
+            if self.cam.ok:                                      # ไม่เจอ: ก้มกล้องแล้วหมุนหา -> ยังไม่เจอ เงยกล้องแล้วหมุนหา -> เจอแล้วคืนกล้อง เดินเข้าไปก่อน
+                went = False
+                for mode in ("down", "up"):
+                    try:
+                        tilt = self.cam.tilt_down() if mode == "down" else self.cam.tilt_up()
+                    except Exception as e:
+                        log(f"[กล้อง] {mode} พลาด {e}")
+                        tilt = 0
+                    if not tilt:
+                        continue
+                    ui("🎥 ไม่เจอแร่ → ก้มกล้องหมุนหา" if mode == "down" else "🎥 ยังไม่เจอ → เงยกล้องมองไกลหมุนหา")
                     far = None
                     try:
                         far = self.scan360()
                     finally:
-                        self.cam.tilt_restore(up)
+                        self.cam.tilt_restore(tilt)                       # คืนกล้องเสมอ
                     if far:
-                        ui("🔭 เห็นแร่ไกลๆ → เดินหน้าไปทางนั้นก่อน")
-                        self.dev.joystick(0, -1, 3000)
+                        ui("🔭 เห็นแร่ → คืนกล้อง เดินเข้าไปใกล้ก่อน")
+                        self.dev.joystick(0, -1, 1500 if mode == "down" else 3000)
                         nap(0.3)
-                        continue
+                        went = True
+                        break
+                if went:
+                    continue
             ui(f"🔎 ไม่เจอ เดินสุ่ม ({rnd + 1}/{ROCKS_PER_VISIT})")
             self.explore()
             if self.search_pt and self.nav.last:      # กันเดินไกลจากจุดมองหาเกินไป
