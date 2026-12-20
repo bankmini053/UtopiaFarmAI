@@ -3637,7 +3637,19 @@ class RockLoop:
                         except Exception as e:
                             log(f"[กล้อง] เงยกลับพลาด {e}")
                 if end in ("empty", "gone"):
-                    self.collect()
+                    got = self.collect()
+                    for _re in range(3):                              # กดรูปมือแล้วไม่มี Pick All + แร่ยังมีเลือด = รูปมือหลอก (แร่ยังไม่แตก) -> กลับไปตีต่อ
+                        if got:
+                            break
+                        frx = self.frame(fast=True)
+                        bx = read_target_bar(frx)
+                        if not (bx["engaged"] and bx["hp"] > 0.05):
+                            break
+                        ui(f"⛏ ยังไม่แตก (แร่ยังมีเลือด {bx['hp'] * 100:.0f}%) → ตีต่อ")
+                        end = self.chop_until_empty()
+                        if end not in ("empty", "gone"):
+                            break
+                        got = self.collect()
                     return True
                 if end == "stuck":                                   # ก่อนทิ้งหิน ลองกดตำแหน่งมือเก็บ 1 รอบ (เผื่อแร่แตกแล้วแต่อ่านแถบผิด)
                     ui("🖐 ตีไม่เข้า → ลองกดเก็บก่อนออก")
