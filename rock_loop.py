@@ -1610,6 +1610,7 @@ BOX_TOL = 4
 BAG_BOX_COORD = (6349, 13447)  # กระเป๋าเต็ม -> เดินไปพิกัดนี้ (ใกล้เคียงพอ) แล้วหยุดรอผู้ใช้เคลียร์
 BAG_BOX_TOL = 22
 GOTO_MAX_STEPS = 60
+PULL_BACK = 40                 # ต้นรอบ: ห่างจุดขุดเกินนี้ -> เดินกลับ
 TOWN_X_MIN = 6351              # x ต่ำกว่านี้ = เขตเมือง/อาคาร ห้ามเดินสุ่มเข้า
 LEASH = 24                     # หาหินแล้วเดินหลุดจากจุดมองหาเกินกี่หน่วย -> กลับไปจุดมองหาก่อน
 CAL_MS = 1200                  # เดินทดสอบเพื่อเรียนรู้ทิศ (พิกัด<->จอย) ครั้งละกี่ ms
@@ -2656,6 +2657,23 @@ class RockLoop:
                 log("[กระเป๋า] อ่านว่าเต็มครั้งเดียว ไม่ใช่เต็มจริง -> ข้าม")
                 return False
         return True
+
+    def _pull_back(self):
+        """ต้นรอบ: ถ้าตัวละครหลุดจากจุดขุดเกิน PULL_BACK หน่วย หรือเข้าเขตเมือง (x<TOWN_X_MIN) -> เดินกลับจุดมองหา"""
+        if not self.search_pt:
+            return
+        try:
+            c = read_coords_once(self.dev.grab())
+            if not c:
+                return
+            d = math.hypot(c[0] - self.search_pt[0], c[1] - self.search_pt[1])
+            if d > PULL_BACK or c[0] < TOWN_X_MIN:
+                ui(f"📍 หลุดจากจุดขุด ({c[0]},{c[1]} ห่าง {d:.0f}) เดินกลับ")
+                self.nav.goto(self.search_pt, GOTO_TOL, "จุดมองหา", max_steps=8)
+        except Stop:
+            raise
+        except Exception as e:
+            log(f"[จุดมองหา] ดึงกลับผิดพลาด {e!r}")
 
     def go_bag_box(self):
         """กระเป๋าเต็ม (วงแหวนเหลือง) -> กดหินวาร์ปกลับบ้าน แล้วหยุดรอผู้ใช้เคลียร์ของ"""
@@ -3747,6 +3765,7 @@ class RockLoop:
             if getattr(self, "bag_full", False) or (bag_state(self.frame(guard=False, fast=True)) == "full" and self._bag_full_confirm()):
                 self.go_bag_box()
             self._restore_tilt()
+            self._pull_back()
             self.go_search()
             try:
                 ok = self.mine_one()
