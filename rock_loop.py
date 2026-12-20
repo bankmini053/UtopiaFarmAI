@@ -3360,6 +3360,14 @@ class RockLoop:
                 if find_hand(fr):
                     ui("⛏ เลือดพุ่งกลับ + เห็นรูปมือ = ก้อนเดิมแตก หยุดตีไปเก็บของก่อน")
                     return "empty"
+                try:
+                    nm_sw = read_target_name(fr, bar)
+                    vd_sw = name_verdict(nm_sw, self.period)
+                except Exception:
+                    nm_sw, vd_sw = "", "unknown"
+                if vd_sw == "bad":
+                    ui(f"⛏ แร่แตกแล้ว เกมล็อกเป้าใหม่ไม่ใช่แร่ ({nm_sw[:20]}) → หยุดตี กดรูปมือ/Pick All แล้วหาก้อนใหม่")
+                    return "empty"
                 switches += 1
                 if switches >= 4:
                     ui("⛏ เป้าสลับก้อนบ่อย หยุดตี")
