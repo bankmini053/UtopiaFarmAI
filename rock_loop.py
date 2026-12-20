@@ -2856,8 +2856,13 @@ class RockLoop:
             if self.search_pt:                        # กันเดินไกลจากจุดมองหาเกินไป / กันเข้าเขตเมือง
                 c = read_coords_once(self.dev.grab())
                 if c and (math.hypot(c[0] - self.search_pt[0], c[1] - self.search_pt[1]) > LEASH or c[0] < TOWN_X_MIN):
-                    ui(f"📍 ไกล/เข้าเขตเมือง ({c[0]},{c[1]}) กลับจุดมองหา")
-                    self.go_search()
+                    ui(f"📍 ไกล/เข้าเขตเมือง ({c[0]},{c[1]}) เดินกลับจุดมองหา")
+                    try:
+                        self.nav.goto(self.search_pt, GOTO_TOL, "จุดมองหา", max_steps=8)   # go_search() ถูกปิดด้วย GO_SEARCH=False จึงเรียกเดินตรงๆ
+                    except Stop:
+                        raise
+                    except Exception as e:
+                        log(f"[จุดมองหา] เดินกลับผิดพลาด {e!r}")
         return None
 
     def near_pixels(self, fr):
