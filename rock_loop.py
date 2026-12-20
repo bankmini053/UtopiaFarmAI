@@ -3056,7 +3056,7 @@ class RockLoop:
                     # หินอยู่หน้าตัวละครแต่ถูกตัวละครบัง/หายตอนใกล้: ยังไม่ถึงระดับชิดเท้า -> เดินตรงเข้าตามระยะที่วัดไว้ก่อนหายแล้วค่อยกดตี
                     span_l = max(1.0, feet[1] - fr.A("char_head")[1])
                     if last_t > ARRIVE_T:
-                        ms_l = int(min(2500, max(250, (last_t - REACH_LEVELS[0]) * span_l * WALK_MS_PER_PX * 0.8)))
+                        ms_l = int(min(1500, max(250, (last_t - REACH_LEVELS[0]) * span_l * WALK_MS_PER_PX * 0.5)))   # เดินสั้นลง (เดิมเลยหินไปไกล) ขาดนิดดีกว่าเลย ตีไม่โดนจะขยับเข้าเอง
                         ui(f"📍 หินถูกตัวละครบัง ยังไม่ชิดเท้า → เดินตรงเข้าอีก {ms_l}ms แล้วกดตี")
                         log(f"[เดิน] หายตอน t={last_t:.2f} เดินตรง {ms_l}ms")
                         d.joystick(0, -1, ms_l)
