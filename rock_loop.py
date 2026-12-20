@@ -2242,14 +2242,14 @@ class Nav:
         self.dev.joystick(side, -0.3, 900)
         self.dev.joystick(0, -1, 700)
 
-    def goto(self, target, tol, label):
+    def goto(self, target, tol, label, max_steps=None):
         """เดินไปใกล้พิกัด target -> True เมื่อถึง
         เรียนรู้ความเร็วจริงจากทุกก้าว (EMA) / จับอาการติด (ขยับน้อยกว่าที่ควรมาก) แล้วหลบ / ใกล้เป้าเดินสั้นลงกันเลย"""
         log(f"[พิกัด] เดินไป{label} {target}")
         bad = stuck = 0
         best = None
         prev = None                                  # (พิกัดก่อนก้าว, ms ที่สั่ง)
-        for step in range(GOTO_MAX_STEPS):
+        for step in range(max_steps or GOTO_MAX_STEPS):
             pos = self.read_stable()
             if not pos:
                 log("[พิกัด] อ่านพิกัดไม่ได้")
@@ -2645,7 +2645,7 @@ class RockLoop:
         """กระเป๋าเต็ม (วงแหวนเหลือง) -> เดินไป BAG_BOX_COORD แล้วหยุดรอผู้ใช้เคลียร์ของ"""
         ui(f"🎒 กระเป๋าเต็ม → เดินไปกล่อง {BAG_BOX_COORD[0]},{BAG_BOX_COORD[1]}")
         try:
-            ok = self.nav.goto(BAG_BOX_COORD, BAG_BOX_TOL, "กล่อง")
+            ok = self.nav.goto(BAG_BOX_COORD, BAG_BOX_TOL, "กล่อง", max_steps=5)      # เดินแค่ 5 ก้าว (อ่านพิกัดช้า/เพี้ยน) ใกล้เคียงพอ แล้วหยุดรอผู้ใช้
         except Stop:
             raise
         except Exception as e:
