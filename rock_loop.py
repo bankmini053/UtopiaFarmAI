@@ -2814,6 +2814,16 @@ class RockLoop:
                       key=lambda r: math.hypot(r["base"][0] - ex, r["base"][1] - ey))
         return cand[0] if cand else None
 
+    def _restore_tilt(self):
+        t = getattr(self, "_tilt_pending", 0)
+        self._tilt_pending = 0
+        if t:
+            try:
+                self.cam.tilt_restore(t)
+                ui("🎥 คืนกล้องกลับแล้ว")
+            except Exception as e:
+                log(f"[กล้อง] คืนกล้องพลาด {e}")
+
     def find_target(self):
         """หมุนรอบตัว 360° (แบ่งเป็นช่วง) หาหิน เจอแล้วคืนก้อนที่ใกล้สุด ไม่เจอเดินสุ่มสั้นๆ แล้วหมุนหาใหม่"""
         for rnd in range(ROCKS_PER_VISIT):
@@ -2822,7 +2832,6 @@ class RockLoop:
             if k_report(self, rnd, rock):
                 return rock
             if self.cam.ok:                                      # ไม่เจอ: ก้มกล้องแล้วหมุนหา -> ยังไม่เจอ เงยกล้องแล้วหมุนหา -> เจอแล้วคืนกล้อง เดินเข้าไปก่อน
-                went = False
                 for mode in ("down", "up"):
                     try:
                         tilt = self.cam.tilt_down() if mode == "down" else self.cam.tilt_up()
@@ -2836,15 +2845,12 @@ class RockLoop:
                     try:
                         far = self.scan360()
                     finally:
-                        self.cam.tilt_restore(tilt)                       # คืนกล้องเสมอ
+                        if not far:
+                            self.cam.tilt_restore(tilt)                   # ไม่เจอ: คืนกล้องทันที
                     if far:
-                        ui("🔭 เห็นแร่ → คืนกล้อง เดินเข้าไปใกล้ก่อน")
-                        self.dev.joystick(0, -1, 1500 if mode == "down" else 3000)
-                        nap(0.3)
-                        went = True
-                        break
-                if went:
-                    continue
+                        ui("🔭 เห็นแร่ → เดินไปตีก่อน (ยังไม่คืนกล้อง) ตีเสร็จค่อยคืนกล้อง")
+                        self._tilt_pending = tilt                         # คืนกล้องหลังตีเสร็จ (run() เรียก _restore_tilt)
+                        return far
             ui(f"🔎 ไม่เจอ เดินสุ่ม ({rnd + 1}/{ROCKS_PER_VISIT})")
             self.explore()
             if self.search_pt and self.nav.last:      # กันเดินไกลจากจุดมองหาเกินไป
@@ -3735,6 +3741,7 @@ class RockLoop:
             ui(f"━━ รอบ {r} │ ตี {self.stats['ตีสำเร็จ']} │ เก็บ {self.stats['เก็บ']} │ บ้าน {self.stats['กลับบ้านสำเร็จ']} ━━")
             if getattr(self, "bag_full", False) or (bag_state(self.frame(guard=False, fast=True)) == "full" and self._bag_full_confirm()):
                 self.go_bag_box()
+            self._restore_tilt()
             self.go_search()
             try:
                 ok = self.mine_one()
@@ -3745,9 +3752,11 @@ class RockLoop:
                 ui(f"⚠️ เกิดข้อผิดพลาด {type(e).__name__}: {str(e)[:60]} → เริ่มรอบใหม่ ({self.err_streak}/5)")
                 if self.err_streak >= 5:
                     raise
+                self._restore_tilt()
                 nap(1.0)
                 continue
             self.err_streak = 0
+            self._restore_tilt()                                   # ตีเสร็จแล้ว ค่อยคืนกล้อง (ถ้าเจอแร่ตอนก้ม/เงยกล้อง)
             if getattr(self, "bag_full", False):
                 self.go_bag_box()
             if ok:
