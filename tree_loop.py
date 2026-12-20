@@ -795,6 +795,8 @@ def find_rocks(fr, names, profiles):
         x, y, w, h, a = [int(v) for v in st[i]]
         if a < 260 * fr.sx * fr.sy or a > 90000 * fr.sx * fr.sy:
             continue
+        if w > 300 * fr.sx or a > 42000 * fr.sx * fr.sy:         # กำแพง/ฐานบ้านหินยาว (กว้าง 370-515px) ไม่ใช่แร่ (แร่จริงกว้างไม่เกิน ~250px)
+            continue
         if h < 0.45 * w or h > 2.0 * w:                 # หินสูงพอๆ กับกว้าง (ตัดลำต้น/เสา)
             continue
         if (x <= 1 or x + w >= fr.w - 1) and w < 70 * fr.sx:
