@@ -2668,6 +2668,15 @@ class RockLoop:
                 return
             d = math.hypot(c[0] - self.search_pt[0], c[1] - self.search_pt[1])
             if d > PULL_BACK or c[0] < TOWN_X_MIN:
+                c = self.nav.read_stable()                         # อ่านเดี่ยวๆ เพี้ยนบ่อย (13422 -> 13122) ยืนยันด้วยค่าที่อ่านซ้ำตรงกัน + ซ่อมเลข
+                if not c:
+                    return
+                d = math.hypot(c[0] - self.search_pt[0], c[1] - self.search_pt[1])
+                if d <= PULL_BACK and c[0] >= TOWN_X_MIN:
+                    return
+                if d > 150:
+                    log(f"[จุดมองหา] พิกัด {c} ห่าง {d:.0f} มากผิดปกติ (อ่านเพี้ยน?) -> ไม่เดินกลับ")
+                    return
                 ui(f"📍 หลุดจากจุดขุด ({c[0]},{c[1]} ห่าง {d:.0f}) เดินกลับ")
                 self.nav.goto(self.search_pt, GOTO_TOL, "จุดมองหา", max_steps=8)
         except Stop:
