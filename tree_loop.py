@@ -1801,6 +1801,7 @@ def set_coord_ref(pos):
 
 
 def load_pos_ref():
+    return                                                       # ไม่โหลดพิกัดอ้างอิงเก่า: ย้ายจุดขุดแล้วค่าเก่าทำให้ "ซ่อมเลข" แก้พิกัดที่อ่านถูกให้ผิด
     try:
         with open(POS_REF_FILE, encoding="utf-8") as f:
             d = json.load(f)
