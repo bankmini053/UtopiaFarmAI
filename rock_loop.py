@@ -2861,6 +2861,13 @@ class RockLoop:
             if k_report(self, rnd, rock):
                 return rock
             if self.cam.ok:                                      # ไม่เจอ: ก้มกล้องแล้วหมุนหา -> ยังไม่เจอ เงยกล้องแล้วหมุนหา -> เจอแล้วคืนกล้อง เดินเข้าไปก่อน
+                _keep = getattr(self, "_tilt_keep", 0)
+                if _keep:                                             # คืนกล้องที่ค้างจากรอบก่อน ก่อนก้มใหม่ (กันก้มสะสม)
+                    self._tilt_keep = 0
+                    try:
+                        self.cam.tilt_restore(_keep)
+                    except Exception as e:
+                        log(f"[กล้อง] คืนกล้องค้างพลาด {e}")
                 for mode in ("down", "up"):
                     try:
                         tilt = self.cam.tilt_down() if mode == "down" else self.cam.tilt_up()
@@ -2877,8 +2884,8 @@ class RockLoop:
                         if not far:
                             self.cam.tilt_restore(tilt)                   # ไม่เจอ: คืนกล้องทันที
                     if far:
-                        ui("🔭 เห็นแร่ → เดินไปตีก่อน (ยังไม่คืนกล้อง) ตีเสร็จค่อยคืนกล้อง")
-                        self._tilt_pending = tilt                         # คืนกล้องหลังตีเสร็จ (run() เรียก _restore_tilt)
+                        ui("🔭 เห็นแร่ → เดินไปตีเลย (ไม่คืนกล้อง)")
+                        self._tilt_keep = tilt                            # ผู้ใช้สั่ง: เจอแล้วไม่ต้องคืนกล้อง (จะคืนก่อนก้มรอบหน้า กันก้มสะสม)
                         return far
             self.rock_limit = MAX_ROCK_GREF_FAR
             ui(f"🔎 ไม่เจอ เดินสุ่ม ({rnd + 1}/{ROCKS_PER_VISIT})")
