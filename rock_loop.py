@@ -3431,8 +3431,9 @@ class RockLoop:
                 fr = self.frame(fast=True)
                 if pickaxe_state(fr) in ("broken", "low"):
                     ui("🔧 ขวานแดงระหว่างตี → ซ่อมแล้วตีต่อ")
-                    self.repair_pickaxe()
-                    continue
+                    if self.repair_pickaxe():
+                        continue
+                    # ซ่อมไม่ได้/ข้ามเพราะแค่ส้ม -> ตีต่อ (เดิมวน continue ไม่ตี จนเสียเวลาเป็นสิบวินาที)
             bar = read_target_bar(fr)
             if last_hp is not None and last_hp <= SINGLE_TAP_HP + 0.05 and find_hand(fr):
                 ui("🖐 เห็นรูปมือ = แร่แตกแล้ว หยุดตี")
