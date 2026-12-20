@@ -2125,6 +2125,18 @@ class Camera:
             sign = -sign
         return 0
 
+    def tilt_up(self, px=NAME_TILT_PX):
+        """เงยกล้องขึ้นมองไกล (ตรงข้ามกับ tilt_down) -> คืนระยะที่ลากจริง (มีเครื่องหมาย) หรือ 0 ถ้าทำไม่ได้"""
+        if not getattr(self, "pitch_sign", None):
+            d0 = self.tilt_down()                              # ให้ tilt_down วัดทิศก้ม/เงยก่อน แล้วคืนกล้อง
+            if not d0:
+                return 0
+            self.tilt_restore(d0)
+        s = -self.pitch_sign
+        self._drag_axis(s * px, "y" if self.axis == "x" else "x")
+        nap(0.35)
+        return s * px
+
     def tilt_restore(self, done):
         """เงยกลับจุดเดิมหลัง tilt_down"""
         if done:
@@ -2809,6 +2821,24 @@ class RockLoop:
             rock = self.scan360()
             if k_report(self, rnd, rock):
                 return rock
+            if self.cam.ok:                                      # ไม่เจอแร่ใกล้ตัว: เงยกล้องขึ้นมองไกลก่อน (แร่อาจอยู่ไกล) เจอแล้วเดินหน้าไปทางนั้น
+                try:
+                    up = self.cam.tilt_up()
+                except Exception as e:
+                    log(f"[กล้อง] เงยกล้องพลาด {e}")
+                    up = 0
+                if up:
+                    ui("🎥 ไม่เจอแร่ใกล้ตัว → เงยกล้องมองไกล")
+                    far = None
+                    try:
+                        far = self.scan360()
+                    finally:
+                        self.cam.tilt_restore(up)
+                    if far:
+                        ui("🔭 เห็นแร่ไกลๆ → เดินหน้าไปทางนั้นก่อน")
+                        self.dev.joystick(0, -1, 3000)
+                        nap(0.3)
+                        continue
             ui(f"🔎 ไม่เจอ เดินสุ่ม ({rnd + 1}/{ROCKS_PER_VISIT})")
             self.explore()
             if self.search_pt and self.nav.last:      # กันเดินไกลจากจุดมองหาเกินไป
