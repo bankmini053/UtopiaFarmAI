@@ -1571,7 +1571,7 @@ def repair_dialog_open(fr):
 
 def bag_state(fr):
     """ลองตำแหน่งวงแหวนกระเป๋าทั้ง 2 แบบ (HUD เดิม/ที่ย้ายใหม่)"""
-    for nm in ("bag_ring", "bag_ring2"):
+    for nm in ("bag_ring2", "bag_ring"):                      # ตำแหน่งใหม่ก่อน: ตำแหน่งเก่าตอนนี้ทับฉากเกม (หญ้า/ข้าวเหลือง = เต็มหลอก)
         r = _bag_state_at(fr, nm)
         if r != "unknown":
             return r
