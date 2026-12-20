@@ -3156,7 +3156,8 @@ class RockLoop:
                 continue
             dx, dy = tgt["base"][0] - feet[0], tgt["base"][1] - feet[1]
             dist = math.hypot(dx, dy)
-            if moved_prev and prev_seen is not None and prev_seen <= RELOCK_NEAR * fr.sy and dist > prev_seen + RELOCK_JUMP * fr.sy:
+            if moved_prev and prev_seen is not None and prev_seen <= RELOCK_NEAR * fr.sy and dist > prev_seen + RELOCK_JUMP * fr.sy \
+                    and (prev_seen <= 110 * fr.sy or self.near_pixels(fr) >= NEAR_PIX / 3):
                 # เดินเข้าใกล้จนก้อนเดิมหายจากภาพ (เข้าเขตตัวละคร/UI) แล้วระบบเห็นก้อนอื่นที่ไกลกว่ามาก: ไม่เดินหนีไปก้อนอื่น ตีก้อนที่ชิดตัวเลย
                 log(f"[เดิน] ระยะกระโดด {prev_seen:.0f}->{dist:.0f} หลังเดินเข้าหา = ก้อนเดิมหายตอนใกล้")
                 ui("📍 ก้อนเดิมหายตอนชิดตัว → ถือว่าถึงแล้ว ลองกดตี")
@@ -3322,6 +3323,12 @@ class RockLoop:
             save_event(f"miss{t + 1}", fr)
             rocks, _ = self.rocks_in(fr)
             rocks = [r for r in rocks if not self.blacklisted(r)]
+            if t >= 2:                                            # ตีอากาศ: ไม่มีหินชิดตัวเลย (ใกล้สุดไกลเกิน) -> เลิกตี ไปหมุนหาใหม่
+                _fe = fr.A("char_feet")
+                _dn = min([math.hypot(r["base"][0] - _fe[0], r["base"][1] - _fe[1]) for r in rocks] or [1e9])
+                if _dn > 200 * fr.sy and self.near_pixels(fr) < NEAR_PIX / 3:
+                    ui("🌬️ ตีอากาศ (ไม่มีหินชิดตัว) → เลิกตี หมุนหาใหม่")
+                    return "miss"
             if t == 4 and not probed and self.cam.ok:               # ตีไม่โดนมา 4 ครั้ง (เดิน 2 ครั้ง ดันเข้าอีกหลายรอบก่อน): หันกล้องยาวๆ วัดหิน แล้วกลับเส้นตรง
                 probed = True
                 side = 1.0
