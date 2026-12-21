@@ -836,10 +836,14 @@ def find_rocks_adaptive(fr, names, profiles):
     # เสริม dawn ให้เฉพาะตอนแสงฉากเป็น dawn จริงและนาฬิกาไม่ได้บอก dawn มา
     names = list(names)
     rocks, m = find_rocks(fr, names, profiles)
-    if not rocks and "dawn" not in names and visual_period(fr.img) == "dawn":
-        r2, m2 = find_rocks(fr, ["dawn"], profiles)
-        if r2:
-            return r2, m2, ["dawn"]
+    if not rocks:
+        vis = visual_period(fr.img)
+        if vis in ("dawn", "night") and vis not in names:
+            # fix83: ไม่เจอแร่เลยตามโปรไฟล์ของนาฬิกา แต่แสงฉากมืดจริง (ฝน/เย็น/ฟ้าครึ้ม ตอนนาฬิกายังบอกกลางวัน สีแร่เป็นโทนกลางคืน H~107 S~155 V~85)
+            # -> ลองโปรไฟล์ตามแสงฉาก (เฉพาะตอนไม่เจอแร่เลย; ตัวกรองสีแร่ของโปรไฟล์นั้นยังใช้เหมือนเดิม จึงไม่หลงไปจับแสงอาวุธ/ฐานบ้าน)
+            r2, m2 = find_rocks(fr, [vis], profiles)
+            if r2:
+                return r2, m2, [vis]
     return rocks, m, names
 
 
@@ -2787,12 +2791,21 @@ class RockLoop:
         """หินในเฟรม (ตามโปรไฟล์ของนาฬิกา ถ้าไม่เจอลองตามแสงฉากจริง) -> (หิน, มาสก์) จำโปรไฟล์ที่ได้ผลล่าสุดไว้แสดง/ดีบัก"""
         rocks, m, grp = find_rocks_adaptive(fr, self.names, self.profiles)
         if rocks and grp != self.names:
+            self._alt_names = (grp, time.time())
             if grp != getattr(self, "_alt_shown", None):
                 self._alt_shown = grp
                 ui(f"🎨 นาฬิกาบอก {self.names} แต่ไม่เจอหิน → ใช้สีตามแสงฉาก {grp}")
         elif rocks:
             self._alt_shown = None
+            self._alt_names = None
         return rocks, m
+
+    def _eff_names(self):
+        """fix83: โปรไฟล์สีที่ใช้ตัดสินแร่จริงตอนนี้ = ตามแสงฉากถ้าเพิ่ง (45 วิ) ต้องสลับเพราะนาฬิกาไม่ตรงแสง ไม่งั้นตามนาฬิกา"""
+        a = getattr(self, "_alt_names", None)
+        if a and time.time() - a[1] < 45.0:
+            return a[0]
+        return self.names
 
     def blacklisted(self, rock):
         now = time.time()
@@ -3088,7 +3101,7 @@ class RockLoop:
 
     def near_pixels(self, fr):
         """พื้นที่สีหินรอบตัวละคร (px อ้างอิง) ใช้ดูว่าหินใหญ่จนชิด/บังตัวละครแล้วไหม"""
-        m = rock_mask(fr.img, self.names, self.profiles)
+        m = rock_mask(fr.img, self._eff_names(), self.profiles)
         cx1, cy1, cx2, cy2 = fr.box(CHAR_EXCLUDE)             # ผม/ผิว/กระโปรงตัวละครไม่ใช่หิน
         m[max(0, cy1):cy2, max(0, cx1):cx2] = 0
         x1, y1, x2, y2 = fr.box(NEAR_BOX)
@@ -3268,7 +3281,7 @@ class RockLoop:
         try:
             x, y, w, h = [int(v) for v in rock["bbox"]]
             x, y = max(0, x), max(0, y)
-            mk = rock_mask(fr.img, self.names, self.profiles)[y:y + h, x:x + w] > 0
+            mk = rock_mask(fr.img, self._eff_names(), self.profiles)[y:y + h, x:x + w] > 0
             if mk.sum() < 60:
                 return None
             hsv = cv2.cvtColor(fr.img[y:y + h, x:x + w], cv2.COLOR_BGR2HSV)[mk]
