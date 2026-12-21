@@ -110,7 +110,7 @@ ROCK_V_FLOOR = 40
 # ช่วงเวลาในเกม (นาทีของวัน): เช้ามืด 05:20-06:20 / กลางวัน 06:20-19:50 / กลางคืน 19:50-05:20
 PERIODS = {"dawn": (5 * 60 + 20, 6 * 60 + 20), "day": (6 * 60 + 20, 19 * 60 + 50), "night": (19 * 60 + 50, 5 * 60 + 20)}
 TWILIGHT_BLEND_MIN = 40       # ใกล้รอยต่อ ±นาที ใช้โทนม่วง 'dawn' ร่วมด้วย (แสงเปลี่ยนไม่ตรงเวลาเป๊ะ)
-CLOCK_READ_INTERVAL = 15.0    # อ่านนาฬิกาทุกกี่วินาที
+CLOCK_READ_INTERVAL = 40.0    # อ่านนาฬิกาทุกกี่วินาที (fix85: เดิม 15 -> OCR กินเวลาบอท นาฬิกาเดินเองระหว่างอ่านอยู่แล้ว)
 CLOCK_FALLBACK_VISUAL = True  # อ่านไม่ได้เลย -> เดาจากแสงของฉาก
 
 # ชื่อบนแถบเป้าหมาย: ต้องมีคำเหล่านี้ (ตัวพิมพ์เล็ก) จึงถือว่าเป็นแร่ / ชื่อที่ห้ามตี
@@ -209,7 +209,8 @@ STALE_CYCLES = 3              # เลือดไม่ลดติดกัน
 GUARD = True                  # ยามเฝ้า: ไม่เห็นปุ่มตี / อ่านพิกัดไม่ได้ ติดกันหลายครั้ง = หยุดทันที (ปิดด้วย run --no-guard)
 GUARD_SWORD_FAILS = 4         # ไม่เห็นปุ่มตีติดกันกี่เฟรมถึงหยุด
 GUARD_COORD_FAILS = 6         # อ่านพิกัดไม่ได้ติดกันกี่ครั้งถึงหยุด
-GUARD_COORD_EVERY = 15.0      # ตรวจพิกัดทุกกี่วินาที
+GUARD_COORD_EVERY = 20.0      # ตรวจพิกัดทุกกี่วินาที (ตอนตัวละครเดินอยู่)
+GUARD_COORD_IDLE_EVERY = 75.0  # fix85: ยืนนิ่ง (หมุนกล้อง/ตี ไม่ได้เดิน) ตรวจพิกัดห่างขึ้น: อ่านพิกัดแต่ละครั้งกิน ~13 วิบนมือถือคลาวด์
 KILL_AFTER_STOP = 4.0         # สั่งหยุดแล้วโปรแกรมยังไม่ปิดภายในกี่วินาที = บังคับปิดเอง
 STUCK_FRAME_DIFF = 2.0
 NEAR_BOX = (430, 330, 790, 640)     # รอบตัวละคร: ถ้ามีสีหินเยอะ = หินอยู่ติดตัวแล้ว (หินใหญ่จนบังตัว/ถูกตัดทิ้ง)
@@ -507,6 +508,7 @@ class Device:
     def __init__(self, dry=False):
         self.dry = dry
         self.last = None
+        self.moved_t = 0.0        # fix85: เวลาที่ตัวละครเดินล่าสุด (ให้ยามรู้ว่าพิกัดอาจเปลี่ยน ไม่ต้องอ่านพิกัดซ้ำตอนยืนนิ่ง)
 
     def sh(self, cmd, binary=False, timeout=25):
         if self.dry:
@@ -603,6 +605,7 @@ class Device:
         r = ANCHORS["joy_radius"] * self.last.sy
         self._swipe((cx + ux * r * 0.45, cy + uy * r * 0.45), (cx + ux * r * 0.85, cy + uy * r * 0.85),
                     ms, TOUCH_BACKEND["joystick"])
+        self.moved_t = time.time()
 
     def walk_and_turn(self, walk_ms, turn_px, turn_ms):
         """เดินตรงค้าง (จอยดันขึ้น) พร้อมกับลากหมุนกล้อง 1 ครั้งยาวช้าๆ (สองนิ้วพร้อมกัน ผ่าน input swipe สองคำสั่งขนานกัน)
@@ -617,6 +620,7 @@ class Device:
         cmd = (f"input swipe {jx1} {jy1} {jx2} {jy2} {int(walk_ms)} & "
                f"input swipe {c1[0]} {c1[1]} {c2[0]} {c2[1]} {int(turn_ms)}; wait")
         self.sh(cmd, timeout=max(walk_ms, turn_ms) / 1000 + 12)
+        self.moved_t = time.time()
 
     def walk_and_turn_interleave(self, walk_ms, turn_px, turn_ms, chunks=8):
         """เดินตรงสลับกับลากกล้องชิ้นเล็กๆ ต่อเนื่อง (ไม่ต้องใช้สองนิ้วพร้อมกัน ใช้ได้กับ input swipe) เดินช่วงละ walk_ms/chunks
@@ -657,6 +661,7 @@ class Device:
             sc_ += f"sleep {max(0.0, (walk_ms - turn_ms) / 1000.0):.3f};" + ev(3, 47, 0) + ev(3, 57, 4294967295) + ev(0, 0, 0)
         sc_ += ev(1, 330, 0) + ev(0, 0, 0)
         self.sh(sc_, timeout=max(walk_ms, turn_ms) / 1000 + 20)
+        self.moved_t = time.time()
 
     def camera_available(self):
         return TOUCH_BACKEND["camera"] != "none"
@@ -2619,6 +2624,7 @@ class RockLoop:
         self._tkey, self._tui = None, 0.0
         self._nosword = self._nocoord = 0
         self._tcoord = time.time()
+        self._tcoord_ok = 0.0                       # fix85: เวลาที่อ่านพิกัดสำเร็จล่าสุด
         self._start_t = time.time()
         self.stats = {"ตีสำเร็จ": 0, "เก็บ": 0, "กลับบ้านสำเร็จ": 0, "รอบ": 0}
 
@@ -2746,11 +2752,14 @@ class RockLoop:
                     return                                    # ช่วงเริ่มรัน: เกมอาจกำลังโหลด/รีสตาร์ต รอได้ถึง 2.5 นาที
                 self.fail_stop("ไม่เห็นปุ่มตี", fr)
         now = time.time()
-        if now - self._tcoord >= GUARD_COORD_EVERY:
+        # fix85: ไม่ได้เดินเลยตั้งแต่อ่านพิกัดสำเร็จครั้งล่าสุด (แค่หมุนกล้อง/ตี) พิกัดไม่เปลี่ยน -> ตรวจห่างขึ้น
+        _idle = self._tcoord_ok > 0 and getattr(self.dev, "moved_t", 0.0) <= self._tcoord_ok
+        if now - self._tcoord >= (GUARD_COORD_IDLE_EVERY if _idle else GUARD_COORD_EVERY):
             self._tcoord = now
             _c = read_coords_once(fr)
             if _c:
                 self._nocoord = 0
+                self._tcoord_ok = time.time()
                 self._area_check(_c)
             else:
                 self._nocoord += 1
