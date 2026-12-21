@@ -1807,8 +1807,43 @@ def snap_coords(c, refs=None):
     return (best[1], best[2]) if best else (c, None)
 
 
+POS_TRUST = [None, 0.0]        # fix81: [(x, y) ตำแหน่งล่าสุดที่เชื่อได้, เวลาที่ได้มา]  OCR ที่อ่านเพี้ยนต้อง "สอดคล้องกับระยะที่เดินได้" จากค่านี้
+TRUST_BASE_R = 12.0            # ระยะเผื่อพื้นฐาน (หน่วยพิกัด)
+TRUST_V = 1.5                  # ตัวละครเดินได้ไม่เกินกี่หน่วย/วินาที (วัดจริง ~1.2)
+TRUST_CAP_R = 120.0            # ระยะเผื่อสูงสุด
+TRUST_INIT_AGE = 20.0          # ตอนเริ่ม (--pos) นับว่าตำแหน่งเก่า 20 วิ: เผื่อผู้ใช้พิมพ์พิกัดคลาดเล็กน้อย (~42 หน่วย)
+
+
+def snap_trust(c, now=None):
+    """fix81: ซ่อมเลขพิกัดที่ OCR อ่านเพี้ยน โดยเลือกค่าที่ 'อยู่ในระยะที่เดินได้จากตำแหน่งที่เชื่อล่าสุด' และตัวเลขต่างจากที่อ่านน้อยหลักที่สุด
+    (เดิมซ่อมในรัศมี 400 -> เลข 13442 อ่านเป็น 13142 ถือว่าเป็นไปได้ แล้วบอทเดินกลับ 'จุดตั้งต้น' ไกล 300 หน่วย)
+    -> (x, y) | None = อ่านไม่สอดคล้องกับตำแหน่งเดิม (ถือว่าอ่านไม่ได้ครั้งนี้)"""
+    if not c or POS_TRUST[0] is None:
+        return c
+    now = time.time() if now is None else now
+    tx, ty = POS_TRUST[0]
+    R = min(TRUST_CAP_R, TRUST_BASE_R + TRUST_V * max(0.0, now - POS_TRUST[1]))
+    ri = int(math.ceil(R))
+    xs, ys = f"{c[0]:04d}", f"{c[1]:05d}"
+    cx = [(h, x) for x in range(max(0, tx - ri), tx + ri + 1) for h in (_ham(xs, f"{x:04d}"),) if h <= 2]
+    cy = [(h, y) for y in range(max(0, ty - ri), ty + ri + 1) for h in (_ham(ys, f"{y:05d}"),) if h <= 2]
+    best = None
+    for hx, x in cx:
+        for hy, y in cy:
+            if hx + hy > 3:
+                continue
+            d = math.hypot(x - tx, y - ty)
+            if d > R:
+                continue
+            key = (hx + hy, d)
+            if best is None or key < best[0]:
+                best = (key, (x, y))
+    return best[1] if best else None
+
+
 def set_coord_ref(pos):
     COORD_REFS[:] = [tuple(pos), tuple(pos)]
+    POS_TRUST[0], POS_TRUST[1] = tuple(pos), time.time() - TRUST_INIT_AGE
 
 
 def load_pos_ref():
@@ -1857,6 +1892,17 @@ def read_coords_once(fr):
         if _n <= 5:
             log(f"[พิกัด] อ่านพังชั่วคราว: {type(e).__name__}: {e} | " + traceback.format_exc()[-600:].replace("\n", " / "))
         return None
+    if c and POS_TRUST[0] is not None:
+        c2 = snap_trust(c)
+        if c2 is None:
+            log(f"[พิกัด] อ่านได้ {c[0]},{c[1]} แต่ไม่สอดคล้องกับตำแหน่งล่าสุด {POS_TRUST[0][0]},{POS_TRUST[0][1]} (เกินระยะที่เดินได้) -> ไม่เชื่อ")
+            return None
+        if c2 != c:
+            log(f"[พิกัด] ซ่อมเลข {c[0]},{c[1]} -> {c2[0]},{c2[1]} (ตามตำแหน่งล่าสุด)")
+        POS_TRUST[0], POS_TRUST[1] = c2, time.time()
+        if COORD_REFS:
+            COORD_REFS[0] = c2
+        return c2
     if c and COORD_REFS:
         c2, h = snap_coords(c)
         if h is not None:
@@ -2639,6 +2685,8 @@ class RockLoop:
         except Exception as e:
             log(f"[พื้นที่] คืนกล้องพลาด {e!r}")
         self.nav.M = None                                      # กล้องหมุนมาแล้ว ทิศจอย<->พิกัดเปลี่ยน ให้เรียนรู้ใหม่
+        if POS_TRUST[0] is not None:
+            self.nav.last = POS_TRUST[0]                       # ค่าอ้างอิงตอนเริ่มเดิน: อ่านกระโดดไกลเกิน COORD_MAX_JUMP จะไม่เชื่อ
         try:
             self.nav.goto(self.search_pt, AREA_HOME_TOL, "จุดตั้งต้น", max_steps=AREA_RETURN_STEPS)
         except Stop:
@@ -2677,7 +2725,7 @@ class RockLoop:
                     ui("💡 อ่านเลขพิกัดเพี้ยน? ใส่พิกัดจริง: run --pos X,Y (จำไว้ใช้ครั้งต่อไป)")
                 self._tcoord = time.time()
                 return
-            why = "ไม่เห็นปุ่มตี (ไม่ได้อยู่ในเกม?)" if not s_ok else "อ่านพิกัดไม่ได้"
+            why = "ไม่เห็นปุ่มตี (ไม่ได้อยู่ในเกม?)" if not s_ok else "อ่านพิกัดไม่ได้ (ถ้าใส่ --pos ตรวจว่าตรงกับพิกัดจริงบนจอตอนเริ่ม)"
             nap(1.0)
         self.fail_stop(why, fr)
 
