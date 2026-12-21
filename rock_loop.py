@@ -202,11 +202,17 @@ LANE_HALF = 66                # 'เส้นแดง' ทางตรงหน
 LANE_IN = 45                  # หมุนกล้องจนหินเข้ามาอยู่ห่างกลางจอไม่เกินนี้ (ในเส้นสบายๆ)
 STRIP_W = 129                 # แบ่งจอเป็น 7 ช่องแนวตั้ง กว้างช่องละ ~129px (ตัวละครอยู่ช่องกลาง ช่อง 4) ใช้บอกว่าหินอยู่ห่างกี่ช่อง
 ALIGN_MAX_TURNS = 14          # หมุนกล้องปรับเข้าเส้นไม่เกินกี่ครั้ง
+ALIGN_MIN_CMD = 26            # fix84: สั่งหมุนเข้าเส้นอย่างน้อยกี่ px ของฉาก (ลากสั้นกว่า ~16px ต่ำกว่าระยะเริ่มลากของจอสัมผัส กล้องไม่ขยับ: เคยวนสั่ง -10 ซ้ำ 10 ครั้งเสีย 3 นาที)
+ALIGN_STALL_PX = 10           # fix84: หมุนแล้วหินเข้าหาเส้นน้อยกว่านี้ (px) นับว่า "ไม่คืบ" ไม่คืบ 2 ครั้งติด -> เร่งแรงหมุนทีละเท่าตัว
+ALIGN_BOOST_MAX = 5.0
 ALIGN_GAIN = 1.0             # หมุนทีละ 85% ของที่เยื้อง กันหมุนเลยเป้า
 VIZ = True                    # เซฟภาพ debug/live.jpg ขีดเส้นแดง/เขียวแสดงเป้าที่ล็อก (ปิดด้วย run --no-viz)
 NAME_TILT = False             # อ่านชื่อไม่ได้ -> ก้มกล้องลง 1 ระยะแล้วอ่านใหม่ แล้วเงยกลับที่เดิม
 DAY_TILT = False              # กลางวัน/เช้ามืด: ก้มกล้องลง 1 ระยะก่อนตี (แถบชื่อ/เลือดไม่จางไปกับท้องฟ้า) เงยกลับหลังตีเสร็จ
 NAME_TILT_PX = 140            # ระยะลากก้มกล้อง (px) ต่อ 1 ระยะ
+SKY_HI = 0.40                 # fix84: ท้องฟ้าในครึ่งบนของภาพเกินนี้ = กล้องเงยสูงเกิน (เห็นแร่/เดินยาก) -> ก้มลง (วัดได้เฉพาะตอนฟ้าสว่าง)
+LEVEL_STEP_PX = 100           # fix84: ก้มทีละกี่ px ตอนปรับมุมกล้อง
+LEVEL_MAX_STEPS = 3
 BAR_LOST_RETRY = 3            # แถบเป้าหายตอนเลือดยังเหลือเยอะ: ตีต่ออีกกี่ครั้งก่อนสรุปว่าหลุดเป้า
 LOST_NEAR_PIX = 3500          # หินหายตอนเข้าใกล้: ต้องมีสีหินรอบตัวอย่างน้อยเท่านี้ถึงนับว่า 'หินบังกล้อง' (ไม่งั้น = เห็นผิด)
 HIT_BAR_WAIT = 2.5            # ตีแล้วรอแถบเลือดขึ้นได้นานสุดกี่วินาที (เกม RPG/เน็ตช้า มีดีเลย์)
@@ -1274,29 +1280,36 @@ def _white_line_bar(fr, strip, x1, y1, out):
     if cols.size == 0 and dark < 0.7:
         return out
     hp = (float(cols.max()) + 1.0) / float(xb - xa + 1) if cols.size else 0.0
-    out.update(engaged=True, hp=0.0 if hp < 0.03 else min(1.0, hp), x0=x1 + xa, x1=x1 + xb, y=y1 + ly)
+    out.update(engaged=True, hp=0.0 if hp < 0.03 else min(1.0, hp), x0=x1 + xa, x1=x1 + xb, y=y1 + ly, kind="white")
     return out
 
 
-_BAR_PREF = ["target_bar"]
+_BAR_PREF = ["target_bar2"]
 
 
 def read_target_bar(fr):
     """ลองตำแหน่งแถบที่เคยเจอก่อน แล้วค่อยลองอีกที่ (HUD เดิมกลางบน / ย้ายมาข้างซ้าย)"""
     names = [_BAR_PREF[0]] + [n for n in ("target_bar", "target_bar2") if n != _BAR_PREF[0]]
-    out = None
+    out, best, best_sc = None, None, -1
     for nm in names:
         out = _read_bar_at(fr, nm)
+        out["roi"] = nm
         if out["engaged"]:
-            _BAR_PREF[0] = nm
-            return out
+            # fix84: ฟ้าสว่าง/เมฆขาวทำให้ ROI กลางบนเห็น "เส้นขาว" ปลอม (เลือด 0%) แล้วคืนก่อน -> ไม่เคยดูแถบจริงทางซ้าย -> อ่านชื่อจากที่ผิด = "ไม่ใช่หิน" ทั้งที่ตีแร่โดนแล้ว
+            # เลยอ่านทุกตำแหน่งแล้วเลือกอันที่น่าเชื่อสุด: มีเลือดแดง > ไม่มี / เส้นฟ้า > เส้นขาว (เท่ากันเอาตำแหน่งที่เคยเจอก่อน)
+            sc = (4 if out["hp"] > 0.02 else 0) + (1 if out["kind"] == "cyan" else 0)      # มีแถบเลือดแดงจริงสำคัญสุด (เส้นฟ้าปลอมจากท้องฟ้าเลือด 0 เสมอ)
+            if sc > best_sc:
+                best, best_sc = out, sc
+    if best is not None:
+        _BAR_PREF[0] = best["roi"]
+        return best
     return out
 
 
 def _read_bar_at(fr, roi_name):
     """-> dict(engaged, hp, x0, x1, y)  engaged = แถบเป้าหมายขึ้น (ตีโดนแล้ว), hp = เลือดที่เหลือ 0..1 (0 = หมด)
     หาแถบจากเส้นสีฟ้ายาวๆ ใต้ชื่อ (ชิ้นส่วนที่ต่อเนื่องยาวสุด) แล้ววัดความยาวสีแดงเหนือเส้น"""
-    out = {"engaged": False, "hp": 1.0, "x0": 0, "x1": 0, "y": 0}
+    out = {"engaged": False, "hp": 1.0, "x0": 0, "x1": 0, "y": 0, "kind": ""}
     x1, y1, x2, y2 = fr.box(roi_name)
     x1, y1 = max(0, x1), max(0, y1)
     strip = fr.img[y1:y2, x1:x2]
@@ -1330,7 +1343,7 @@ def _read_bar_at(fr, roi_name):
     red = hsv_range(band, *RED_LO) | hsv_range(band, *RED_HI)
     hit = np.where((red > 0).sum(axis=0) >= max(2, int(3 * fr.sy)))[0]
     hp = (float(hit.max()) + 1.0) / float(xb - xa + 1) if hit.size else 0.0
-    out.update(engaged=True, hp=0.0 if hp < 0.03 else min(1.0, hp), x0=x1 + xa, x1=x1 + xb, y=y1 + ly)
+    out.update(engaged=True, hp=0.0 if hp < 0.03 else min(1.0, hp), x0=x1 + xa, x1=x1 + xb, y=y1 + ly, kind="cyan")
     return out
 
 
@@ -2323,12 +2336,55 @@ class Camera:
             if dy < -CAM_MIN_SHIFT:
                 self.pitch_sign = sign
                 return sign * px
+            if abs(dy) < CAM_MIN_SHIFT and abs(sky1 - sky0) < 0.03:
+                log("[กล้อง] ลากก้มแล้วภาพไม่ขยับ (ก้มสุด/ชนขีดจำกัด) -> ไม่ลากกลับ (เดิมลากกลับทำให้กล้องเงยขึ้นเองทุกครั้ง)")
+                return 0                                  # fix84
             self._drag_axis(-sign * px, pa)               # ทิศผิด/ไม่ขยับ: ลากกลับแล้วลองทิศตรงข้าม
             nap(0.3)
             if abs(dy) < CAM_MIN_SHIFT:
                 return 0
             sign = -sign
         return 0
+
+    def level_pitch(self):
+        """fix84: กล้องเงยสูงเกิน (เกมเด้งมุมเองตอนตี/ชนของ) เห็นแร่ยาก เดินยาก -> ก้มลงทีละนิดจนท้องฟ้าไม่เกิน SKY_HI
+        วัดจากสัดส่วนท้องฟ้า ทำได้เฉพาะตอนฟ้าสว่าง (มืด/เช้ามืดวัดไม่ได้ = ไม่ทำอะไร) -> คืนจำนวน px ที่ก้มไป"""
+        if not getattr(self, "ok", False):
+            return 0
+        now = time.time()
+        if now - getattr(self, "_level_t", 0.0) < 6.0:
+            return 0
+        self._level_t = now
+        pa = "y" if self.axis == "x" else "x"
+        sign = getattr(self, "pitch_sign", None) or 1
+        total = 0
+        for _ in range(LEVEL_MAX_STEPS):
+            try:
+                s0 = self._sky_frac(self._snap())
+            except Exception:
+                return total
+            if s0 <= SKY_HI:
+                break
+            self._drag_axis(sign * LEVEL_STEP_PX, pa)
+            nap(0.4)
+            try:
+                s1 = self._sky_frac(self._snap())
+            except Exception:
+                return total
+            log(f"[กล้อง] ปรับมุม: ท้องฟ้า {s0:.2f} -> {s1:.2f} (ลาก {sign * LEVEL_STEP_PX:+d}px)")
+            if s1 > s0 + 0.05:                                  # เงยขึ้นผิดทิศ: ลากกลับแล้วสลับทิศ
+                self._drag_axis(-sign * LEVEL_STEP_PX, pa)
+                nap(0.3)
+                sign = -sign
+                self.pitch_sign = sign
+                continue
+            if s1 >= s0 - 0.02:                                 # ไม่ลดลง (ก้มสุดแล้ว/ภาพขาวไม่ใช่ฟ้า) หยุด
+                break
+            self.pitch_sign = sign
+            total += sign * LEVEL_STEP_PX
+        if total:
+            ui("🎥 กล้องเงยสูงไป → ก้มลงให้เห็นพื้น")
+        return total
 
     def tilt_up(self, px=NAME_TILT_PX):
         """เงยกล้องขึ้นมองไกล (ตรงข้ามกับ tilt_down) -> คืนระยะที่ลากจริง (มีเครื่องหมาย) หรือ 0 ถ้าทำไม่ได้"""
@@ -3146,6 +3202,18 @@ class RockLoop:
         """หมุนรอบตัว 360° (แบ่งเป็นช่วง) หาหิน เจอแล้วคืนก้อนที่ใกล้สุด ไม่เจอเดินสุ่มสั้นๆ แล้วหมุนหาใหม่"""
         for rnd in range(ROCKS_PER_VISIT):
             self._no_ore_check()
+            if self.cam.ok:                                      # fix84: ตีเสร็จแล้ว (เริ่มรอบหาใหม่) คืนกล้องที่ค้างไว้ แล้วเช็กมุมก้ม/เงยก่อนหมุนหาแร่
+                _k0 = getattr(self, "_tilt_keep", 0)
+                if _k0:
+                    self._tilt_keep = 0
+                    try:
+                        self.cam.tilt_restore(_k0)
+                    except Exception as e:
+                        log(f"[กล้อง] คืนกล้องค้างพลาด {e}")
+                try:
+                    self.cam.level_pitch()
+                except Exception as e:
+                    log(f"[กล้อง] ปรับมุมพลาด {e}")
             ui("🔎 หมุนมองหาหิน 360°" if self.cam.ok else "🔎 มองหาหิน")
             rock = self.scan360()
             if k_report(self, rnd, rock):
@@ -3341,6 +3409,7 @@ class RockLoop:
         """หมุนกล้องให้หินที่ล็อกเข้ามาอยู่ในเส้น (กลางจอ ±LANE_IN) หมุนเต็มระยะที่เยื้อง ไม่หมุนสั้น
         -> (frame, หินก้อนที่ล็อก หรือ None ถ้าเสียเป้า, อยู่ในเส้นแล้วไหม)"""
         prev, flips = None, 0
+        boost, stuck = 1.0, 0                                       # fix84: เร่งแรงหมุนเมื่อสั่งแล้วหินไม่คืบเข้าเส้น
         eff = getattr(self, "lane_eff", 1.0)                        # หินใกล้ขยับในภาพมากกว่าฉากไกล (parallax): เรียนรู้ว่าหินขยับกี่เท่าของที่สั่ง
         for i in range(ALIGN_MAX_TURNS):
             feet = fr.A("char_feet")
@@ -3349,18 +3418,31 @@ class RockLoop:
                 return fr, tgt, True
             if prev is not None and prev * off < 0:               # หมุนเลยเส้นไปอีกฝั่ง: ลดแรงลงเรื่อยๆ ทุกครั้งที่ข้ามเส้น กันแกว่งซ้ายขวา
                 flips += 1
+                boost, stuck = 1.0, 0
+            elif prev is not None:
+                if abs(off) > abs(prev) - ALIGN_STALL_PX * fr.sx:    # fix84: สั่งหมุนแล้วหินแทบไม่ขยับเข้าหาเส้น
+                    stuck += 1
+                    if stuck >= 2:
+                        boost = min(ALIGN_BOOST_MAX, boost * 2.0)
+                        log(f"[หมุน] ไม่คืบ {stuck} ครั้งติด -> เร่งแรงหมุน x{boost:.1f}")
+                else:
+                    stuck = 0
             gain = ALIGN_GAIN * (0.6 ** flips)
             if i >= 4 and abs(off) <= LANE_HALF * fr.sx:          # หมุนมาหลายรอบแล้ว ใกล้เส้นพอ ไม่ต้องแก้ละเอียดต่อ (ปล่อยให้เดินแก้ระหว่างทาง)
                 return fr, tgt, True
             prev = off
             log(f"[หมุน] หินอยู่ห่าง {abs(off) / (STRIP_W * fr.sx):.1f} ช่อง ({'ซ้าย' if off < 0 else 'ขวา'})")
-            cmd = max(-ALIGN_STEP_CAP, min(ALIGN_STEP_CAP, -off * gain / eff))
+            cmd = -off * gain * boost / eff
+            if abs(cmd) < ALIGN_MIN_CMD:                            # fix84: สั่งสั้นเกินไป กล้องไม่ขยับ (ต่ำกว่าระยะเริ่มลากของจอ) -> สั่งอย่างน้อยค่านี้
+                cmd = math.copysign(ALIGN_MIN_CMD, cmd if cmd else -off)
+            cmd = max(-ALIGN_STEP_CAP, min(ALIGN_STEP_CAP, cmd))
             try:
                 sh = self.cam.turn_by(cmd, ms=SMOOTH_DRAG_MS) or 0.0
             except Exception as e:                                 # วัดฉากพลาด (จับภาพ/คำนวณไม่ได้) อย่าให้บอทล้ม
                 log(f"[หมุน] วัดฉากพลาด {type(e).__name__}: {e} -> สมมติขยับตามสั่ง")
                 sh = 0.0
-            if abs(sh) < 4:                                      # วัดฉากขยับไม่ได้ (พื้นเรียบ) สมมติว่าขยับตามสั่ง
+            fake_sh = abs(sh) < 4
+            if fake_sh:                                          # วัดฉากขยับไม่ได้ (พื้นเรียบ) สมมติว่าขยับตามสั่ง
                 sh = cmd * 0.8
             exp = (tgt["base"][0] + sh, tgt["base"][1])
             fr = self.frame()
@@ -3372,7 +3454,7 @@ class RockLoop:
             tgt = cand[0]
             off2 = tgt["bbox"][0] + tgt["bbox"][2] / 2.0 - fr.A("char_feet")[0]
             log(f"[หมุน] ครั้ง {i + 1}: สั่ง {cmd:+.0f} ฉากขยับ {sh:+.0f} เยื้องเหลือ {off2:+.0f}")
-            if abs(cmd) >= 25:
+            if abs(cmd) >= 25 and not fake_sh:                         # fix84: เรียนรู้เฉพาะตอนวัดฉากขยับได้จริง (ไม่ใช่ค่าสมมติ)
                 e_obs = (off2 - off) / cmd                             # หินขยับกี่ px ต่อที่สั่ง 1 px (ถ้ากลับทิศ/เลย = ค่าใหญ่)
                 if e_obs > 0.3:
                     eff = max(0.6, min(4.0, 0.5 * eff + 0.5 * e_obs))
