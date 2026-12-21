@@ -1667,23 +1667,77 @@ def bag_state(fr):
     return "unknown"
 
 
+BAG_TRACK_REL = 0.80           # fix82: สีบนเส้นวงสว่างน้อยกว่า 80% ของพื้นหลังนอกวง = 'ราง' มืดโปร่งใส (ส่วนที่ยังไม่เต็ม)
+BAG_WARM_COVER = 0.70          # fix82: เส้นวงสีเหลือง/ส้ม/แดงสดต้องคลุมกี่ส่วนของมุมที่ใช้ได้ ถึงถือว่าเต็ม
+BAG_TRACK_MAX_FULL = 0.20      # fix82: มีรางมืดเกินนี้ = ยังไม่เต็ม
+BAG_NANG = 72                  # fix82: สุ่มสีรอบวง 72 มุม
+BAG_LAST = {}                  # ค่าที่วัดล่าสุด (ไว้ log/เซฟภาพตอนตัดสินว่าเต็ม)
+
+
+def bag_ring_read(fr, roi_name="bag_ring2"):
+    """fix82: อ่านวงแหวนกระเป๋า 'ต่อมุม' แทนการนับพิกเซลทั้งแถบ
+    วงแหวน = ส่วนที่เต็มแล้วเป็นเส้นสี (เขียว -> เหลือง/ส้ม/แดงตอนใกล้เต็ม) + ส่วนที่ยังว่างเป็นรางมืดโปร่งใส ซึ่ง 'มืดกว่าพื้นหลังเสมอ'
+    ดังนั้นแต่ละมุมเทียบสีบนเส้นวงกับพื้นหลังนอกวงมุมเดียวกัน: มืดลง >20% = ราง (ไม่ใช่เส้นสี) ไม่ว่าพื้นหลังจะเป็นหญ้าเหลืองตอนเที่ยง/ผนังไม้ส้ม/กลางคืน
+    (เดิมนับสีพิกเซลในแถบกว้างรวมพื้นหลัง: หญ้าเหลืองหลังวงโปร่งแสงถูกนับเป็นวงเหลือง -> วาร์ปกลับบ้านทั้งที่กระเป๋าไม่เต็ม)
+    full = เส้นสีอุ่นคลุม >= BAG_WARM_COVER ของมุม และรางมืด <= BAG_TRACK_MAX_FULL | ok = มีรางมืด/เส้นสีเขียว | unknown = อ่านไม่ชัด
+    -> dict(state, warm, track, cool, n)"""
+    res = {"state": "unknown", "warm": 0.0, "track": 0.0, "cool": 0.0, "n": 0}
+    try:
+        x1, y1, x2, y2 = ROI[roi_name]
+    except KeyError:
+        return res
+    cx, cy = (x1 + x2) / 2.0, (y1 + y2) / 2.0
+    wr = float(x2 - x1)
+    sx, sy = fr.sx, fr.sy
+    bx1, bx2 = max(0, int((cx - 0.70 * wr) * sx)), min(fr.w, int((cx + 0.70 * wr) * sx) + 1)
+    by1, by2 = max(0, int((cy - 0.70 * wr) * sy)), min(fr.h, int((cy + 0.70 * wr) * sy) + 1)
+    crop = fr.img[by1:by2, bx1:bx2]
+    if crop.size == 0 or crop.shape[0] < 12 or crop.shape[1] < 12:
+        return res
+    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+    ang = np.linspace(0.0, 2 * np.pi, BAG_NANG, endpoint=False)
+    ang = ang[~((ang >= 0.0) & (ang <= np.pi / 2 + 0.06))]           # ตัดมุมขวาบน (12->3 นาฬิกา): จุดแดงแจ้งเตือน (เมล/ของใหม่)
+
+    def samples(r_lo, r_hi):
+        rs = np.linspace(r_lo * wr, r_hi * wr, 6)
+        xs = np.rint((cx + rs[None, :] * np.sin(ang)[:, None]) * sx - bx1).astype(int)
+        ys = np.rint((cy - rs[None, :] * np.cos(ang)[:, None]) * sy - by1).astype(int)
+        inb = (xs >= 0) & (xs < hsv.shape[1]) & (ys >= 0) & (ys < hsv.shape[0])
+        px = hsv[np.clip(ys, 0, hsv.shape[0] - 1), np.clip(xs, 0, hsv.shape[1] - 1)].astype(np.float32)
+        px[..., 0] = (px[..., 0] + 20.0) % 180.0                      # เลื่อนสีให้โทนแดง-เหลืองไม่ขาดตรงรอยต่อ 0/180
+        px[~inb] = np.nan
+        return px
+
+    import warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", category=RuntimeWarning)
+        core = np.nanmedian(samples(0.327, 0.397), axis=1)           # เส้นกลางวง (r ~25-31px ในกรอบอ้างอิง)
+        out = np.nanmedian(samples(0.474, 0.564), axis=1)            # พื้นหลังนอกวง (r ~37-44px)
+    good = np.isfinite(core).all(axis=1) & np.isfinite(out).all(axis=1)
+    n = int(good.sum())
+    res["n"] = n
+    if n < 36:
+        return res
+    Hc, Sc, Vc = core[good, 0], core[good, 1], core[good, 2]
+    Vo = out[good, 2]
+    track = (Vc / np.maximum(Vo, 1.0)) < BAG_TRACK_REL
+    lit = (~track) & (Vc >= 90)
+    warm = lit & (Sc >= 110) & (Hc >= 12) & (Hc <= 54)               # แดง/ส้ม/เหลือง (หลังเลื่อนสี)
+    cool = lit & (Sc >= 90) & (Hc >= 65) & (Hc <= 120)               # เขียว/ฟ้า
+    res.update(warm=float(warm.mean()), track=float(track.mean()), cool=float(cool.mean()))
+    if res["warm"] >= BAG_WARM_COVER and res["track"] <= BAG_TRACK_MAX_FULL:
+        res["state"] = "full"
+    elif res["track"] > BAG_TRACK_MAX_FULL or res["cool"] >= 0.4:
+        res["state"] = "ok"
+    return res
+
+
 def _bag_state_at(fr, roi_name):
-    """'ok' = วงแหวนเขียว/ฟ้า | 'full' = เหลือง-ส้ม-แดง (ตามที่กำหนด: เหลือง = หยุด) | 'unknown'"""
-    roi = fr.crop(roi_name)
-    if roi.size == 0:
-        return "unknown"
-    h, w = roi.shape[:2]
-    yy, xx = np.mgrid[0:h, 0:w]
-    r = np.hypot(xx - w / 2.0, yy - h / 2.0)
-    ring = (r >= 0.30 * w) & (r <= 0.48 * w)              # เฉพาะวงแหวน ไม่นับไอคอนทองตรงกลาง
-    ring &= ~((xx > 0.5 * w) & (yy < 0.5 * h))           # ตัดมุมขวาบน: จุดแดงแจ้งเตือน (เมล/ของใหม่) ถูกนับเป็นสีแดง = เต็มหลอก
-    H, S, V = [cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)[..., i] for i in range(3)]
-    warm = ring & (S > 110) & (V > 140) & (((H >= 10) & (H <= 34)) | (H <= 6) | (H >= 172))
-    cool = ring & (S > 90) & (V > 120) & (H >= 45) & (H <= 100)
-    nw, nc = int(warm.sum()), int(cool.sum())
-    if nw + nc < 20:
-        return "unknown"
-    return "full" if nw / float(nw + nc) >= BAG_FULL_RATIO else "ok"
+    """'ok' = ยังไม่เต็ม | 'full' = วงเต็มและเป็นสีเหลือง-ส้ม-แดง (ที่กำหนด: เหลือง = หยุด) | 'unknown'"""
+    r = bag_ring_read(fr, roi_name)
+    BAG_LAST.clear()
+    BAG_LAST.update(r)
+    return r["state"]
 
 
 # =============================================================================
@@ -2909,6 +2963,8 @@ class RockLoop:
         ui("🎒 กระเป๋าเต็ม → กดหินวาร์ปกลับบ้าน")
         try:
             fr = self.frame(guard=False, fast=True)
+            log(f"[กระเป๋า] วัดวงแหวน: เส้นสีอุ่น {BAG_LAST.get('warm', 0):.0%} รางมืด {BAG_LAST.get('track', 0):.0%} เขียว {BAG_LAST.get('cool', 0):.0%} ({BAG_LAST.get('n', 0)} มุม)")
+            save_event("bagfull", fr)
             self.dev.tap(*fr.A("warp_slot"))
             nap(14.0)                                              # รอร่ายวาร์ป
         except Stop:
