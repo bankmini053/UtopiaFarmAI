@@ -95,11 +95,26 @@ ROI = {                              # (x1, y1, x2, y2)
 UI_EXCLUDE = [                        # โซน UI ที่ไม่มองหาหิน
     (0, 0, 195, 205), (30, 205, 260, 280), (195, 0, 480, 50), (200, 55, 425, 230),
     (0, 0, 1210, 60), (880, 0, 1210, 170), (0, 420, 380, 720), (900, 380, 1210, 720),
-    (230, 575, 1050, 720), (930, 180, 1010, 280),
+    (230, 575, 1050, 720), (930, 180, 1010, 280), (1040, 160, 1210, 290),
 ]
 CHAR_EXCLUDE = (515, 300, 650, 572)   # ตัวละครเรา (ผม/เสื้อผ้าไม่ให้นับเป็นหิน)
+CHAR_NEAR_ZONE = (500, 255, 800, 590)  # fix79: รอบตัวละคร รวมอาวุธเรืองแสงสีฟ้าที่ถืออยู่ข้างตัว/ผม (เคยถูกอ่านเป็น "หิน" 3 ครั้งใน 9 นาที แล้วเดินตามไม่ถึงสักที เพราะมันขยับตามตัวละคร)
+CHAR_NEAR_SMALL = 90                   # ก้อน "เล็กกว่านี้" (px อ้างอิง) ที่อยู่ในโซนนั้นและฐานต่ำกว่า y=340 = ของที่ติดตัวละคร (แร่จริงที่ใกล้ขนาดนั้นต้องใหญ่กว่า ~100px)
 ROCK_MAX_SAT, ROCK_MAX_VAL = 50, 125   # หินจริง: สีอิ่มตัว ~30 สว่างเฉลี่ย 70-125 / ลำต้นปาล์ม: อิ่มตัว 54-75 สว่าง 130-156
 ROCK_MIN_Y = 150
+# --- fix79: ตัวตรวจ "แร่จริง" ก่อนล็อกเป้า (ขนาด/รูปทรง/สี) ตัดลำต้นขาว/กระจกบ้าน/เนินเขาสีน้ำเงิน/หินทรายที่เคยถูกอ่านเป็นแร่แล้วเดินไล่จนหลุดพื้นที่ ---
+ORE_GATE = True
+ORE_SIZE_GATE = False                                          # (ปิด: กลุ่มแร่หลายก้อนติดกันเป็นก้อนใหญ่ได้ และมุมกล้องแต่ละเครื่อง/ท่าต่างกัน เกณฑ์ขนาดตามตำแหน่งจึงตัดแร่จริงทิ้งด้วย)
+ORE_SIZE_A, ORE_SIZE_B, ORE_SIZE_MIN = 0.85, 95.0, 45.0      # (ถ้าเปิด) แร่กว้าง/สูงไม่เกิน 0.85*y_ฐาน-95 (px อ้างอิง)
+ORE_GRASS_MIN = 0.10                                           # ใต้ฐานก้อนต้องมีหญ้า >= เท่านี้ (ตัดท้องฟ้า/ไอคอน/กระจกบ้านที่ไม่มีหญ้าใต้ฐาน) ไม่ตรวจถ้าฐานต่ำกว่า y=540 (ใต้นั้นเป็นแถบ UI)
+ORE_SOLID_MIN, ORE_FILL_MIN = 0.55, 0.34                       # ความทึบของรูปทรง (พื้นที่/ขอบนูน) และสัดส่วนเต็มกรอบ (ต้นไม้/พุ่มโปร่งกว่า)
+ORE_COLOR = {                                                  # สีแกนของแร่จริงแต่ละช่วงเวลา (วัดจากไอคอนแร่จริงทุกรูป)
+    "night": dict(blue=0.80, mS=105, mV=100),                  # กลางคืน: น้ำเงินสดและเข้ม (แร่จริง mV~70-90 mS~120-170 / ฐานหินบ้าน-แสงอาวุธสว่างกว่า mV>105)
+    "dawn":  dict(purp=0.70, tan=0.30, mS=25, mV=120),         # เช้า/เย็น: ม่วง ไม่ใช่ทราย
+    "day":   dict(mV=125, green=0.30, tan=0.60, mix=0.40),     # กลางวัน: เข้ม ไม่เขียว ไม่ใช่ทราย
+}
+_ORE_TILT = [False]                                            # กล้องก้ม/เงยค้างอยู่ -> ไม่ใช้เกณฑ์ขนาดตามตำแหน่ง (มุมมองเปลี่ยน)
+GATE_LAST = {}                                                 # เหตุผลที่ตัดก้อนในการหาล่าสุด (ดูในล็อก)
 ROCK_DY_WEIGHT = 1.45         # "ใกล้สุด" = ใกล้ตัวละครจริงบนพื้น: ระยะแนวตั้งในภาพ 1px = พื้นไกลกว่าแนวนอน 1px (กล้องก้มมอง) จึงถ่วงน้ำหนักแนวตั้ง
 GO_SEARCH = False             # False = ตีเสร็จแล้วหมุนกล้องหาหินตรงที่ยืนเลย ไม่เดินกลับ "จุดมองหา" ตามพิกัด (เดินตามพิกัดช้ามากบนเครื่องคลาวด์) / True = เดินกลับจุดมองหาก่อน
 SCAN_FULL_NEAREST = True      # หมุนมองหาหิน: ถ้าก้อนแรกที่เจอยังไกล ให้หมุนครบรอบก่อน แล้วย้อนกลับไปหาก้อนที่ใกล้ที่สุดจริงๆ
@@ -160,6 +175,8 @@ EAT_COOLDOWN = 25.0           # กินแล้วรออย่างน้
 EAT_CHECK_EVERY = 4.0         # เช็กหลอดทุกกี่วินาที
 SLOT1_AT_HP = 0.0            # เลือดเป้าเหลือไม่เกินนี้: กดช่อง 1 (ขวาน) 1 ครั้งแบบช้าๆ แล้วตีปกติต่อ (0 = ปิด)
 REACH_LEVELS = (0.15,)          # ตีได้เฉพาะระดับ 'ชิดเท้า' (ฐานหินอยู่ ~15% จากเท้าตามแนวเท้า->หัว) ระดับหัว/กลางตีไม่โดน เดินเข้าอย่างเดียว
+LOST_BLIND_T = 1.15           # fix79: เป้าหายตอนห่างเกินนี้ (หน่วยความสูงตัวละคร) = ไม่ใช่ถูกตัวละครบัง -> ไม่เดินบอด ให้หมุนหาใหม่
+LOST_BLIND_MS = 1000          # fix79: เดินบอดสูงสุดกี่ ms (เดิม 1500)
 ARRIVE_T = 0.30               # ถึงระดับนี้ (ฐานหินห่างเท้าไม่เกิน 30% ของตัวละคร) ถึงหยุดเดินแล้วกดตี
 SLOW_HOLD_MS = 450            # เลือดต่ำ: กดปุ่มดาบค้างทีละครั้งช้าๆ
 SLOW_GAP = 0.45
@@ -284,6 +301,10 @@ STOP_WORDS = {"q", "quit", "stop", "s", "x", "หยุด"}
 
 
 class Stop(BaseException):      # ไม่ใช่ Exception: กัน except Exception ที่ไหนก็ตามกลืนคำสั่งหยุด
+    pass
+
+
+class AreaOut(BaseException):   # fix79: ยามพบว่าตัวละครหลุดพื้นที่ขุดระหว่างตีแร่ -> run() เดินกลับจุดตั้งต้นแล้วเริ่มรอบใหม่ (ไม่ใช่ Exception กันถูกกลืน)
     pass
 
 
@@ -772,6 +793,69 @@ def rock_mask(img, names, profiles, adapt=True):
     return out
 
 
+def ore_stats(px):
+    """px = พิกเซล HSV (N,3) ของก้อน -> สถิติสีที่ใช้ตัดสินว่าเป็นแร่จริงไหม"""
+    H, S, V = px[:, 0].astype(np.int16), px[:, 1].astype(np.int16), px[:, 2].astype(np.int16)
+    n = float(max(1, len(H)))
+    return {"mS": float(S.mean()), "mV": float(V.mean()),
+            "blue": float(((H >= 98) & (H <= 125) & (S >= 80)).sum()) / n,
+            "tan": float(((H >= 5) & (H <= 30) & (S >= 60)).sum()) / n,
+            "green": float(((H >= 33) & (H <= 90) & (S >= 60)).sum()) / n,
+            "purp": float((((H >= 125) & (H <= 179)) | (H <= 4)).sum()) / n,
+            "mix": float(((S < 35) | (H >= 125) | (H <= 4)).sum()) / n}
+
+
+def ore_color_ok(names, st):
+    """สีแกนก้อนตรงกับแร่จริงของ 'ช่วงเวลาใดช่วงหนึ่ง' ในรายการ names"""
+    for n in names:
+        g = ORE_COLOR.get(n)
+        if not g:
+            continue
+        if n == "night":
+            ok = st["blue"] >= g["blue"] and st["mS"] >= g["mS"] and st["mV"] <= g["mV"]
+        elif n == "dawn":
+            ok = st["purp"] >= g["purp"] and st["tan"] <= g["tan"] and st["mS"] >= g["mS"] and st["mV"] <= g["mV"]
+        else:
+            ok = st["mV"] <= g["mV"] and st["green"] <= g["green"] and st["tan"] <= g["tan"] and st["mix"] >= g["mix"]
+        if ok:
+            return True
+    return False
+
+
+def ore_blob_ok(fr, hsv, lab, i, bbox, names):
+    """ก้อนสีหินก้อนนี้ 'หน้าตาเหมือนแร่จริง' ไหม -> (ผ่าน?, เหตุผลที่ตัด)
+    ขนาดต้องไม่ใหญ่เกินตำแหน่ง / รูปทรงทึบ / สีแกนตรงแร่ช่วงนั้น"""
+    x, y, w, h = bbox
+    if ORE_SIZE_GATE and not _ORE_TILT[0]:
+        lim = max(ORE_SIZE_MIN, ORE_SIZE_A * ((y + h) / fr.sy) - ORE_SIZE_B)
+        if max(w / fr.sx, h / fr.sy) > lim:
+            return False, "ขนาดใหญ่เกินตำแหน่ง"
+    if ORE_GRASS_MIN > 0 and (y + h) < 540 * fr.sy:
+        by0, by1 = min(fr.h - 1, y + h - 3), min(fr.h, y + h + int(14 * fr.sy))
+        bx0, bx1 = max(0, x - int(10 * fr.sx)), min(fr.w, x + w + int(10 * fr.sx))
+        if by1 > by0 and bx1 > bx0:
+            r = hsv[by0:by1, bx0:bx1].reshape(-1, 3)
+            gb = float(((r[:, 0] >= 33) & (r[:, 0] <= 95) & (r[:, 1] >= 60)).mean())
+            if gb < ORE_GRASS_MIN:
+                return False, "ใต้ฐานไม่มีหญ้า"
+    comp = (lab[y:y + h, x:x + w] == i).astype(np.uint8)
+    cnts, _ = cv2.findContours(comp, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    if not cnts:
+        return False, "ไม่มีรูปทรง"
+    c = max(cnts, key=cv2.contourArea)
+    a = cv2.contourArea(c)
+    if a / max(1.0, cv2.contourArea(cv2.convexHull(c))) < ORE_SOLID_MIN:
+        return False, "รูปทรงโปร่ง"
+    if a / float(max(1, w * h)) < ORE_FILL_MIN:
+        return False, "ไม่เต็มกรอบ"
+    px = hsv[y:y + h, x:x + w][comp > 0]
+    if px.shape[0] < 30:
+        return False, "เล็กเกิน"
+    if not ore_color_ok(names, ore_stats(px)):
+        return False, "สีไม่ใช่แร่"
+    return True, ""
+
+
 def rock_rank(r):
     """คะแนนเลือกหินล็อก (ต่ำ=ดี): เลือก "ใกล้ตัวละครที่สุด" เสมอ (ระยะบนพื้นโดยประมาณ gdist)
     ไม่เอาขนาดหินมาชั่ง (ของเดิมให้หินใหญ่ไกลชนะก้อนเล็กที่ใกล้กว่า) ขนาดใช้ตัดสินแค่ตอนระยะเท่ากันเป๊ะ"""
@@ -791,6 +875,7 @@ def find_rocks(fr, names, profiles):
     feet = fr.A("char_feet")
     hsv_all = None
     rocks = []
+    GATE_LAST.clear()
     for i in range(1, n):
         x, y, w, h, a = [int(v) for v in st[i]]
         if a < 260 * fr.sx * fr.sy or a > 90000 * fr.sx * fr.sy:
@@ -815,6 +900,18 @@ def find_rocks(fr, names, profiles):
         base = (x + w // 2, y + h)
         if base[1] < ROCK_MIN_Y * fr.sy:
             continue
+        if CHAR_NEAR_SMALL and w < CHAR_NEAR_SMALL * fr.sx and h < CHAR_NEAR_SMALL * fr.sy and base[1] >= 340 * fr.sy:
+            zx1, zy1, zx2, zy2 = fr.box(CHAR_NEAR_ZONE)
+            if zx1 <= x + w / 2.0 <= zx2 and zy1 <= base[1] <= zy2:
+                GATE_LAST["ติดตัวละคร"] = GATE_LAST.get("ติดตัวละคร", 0) + 1
+                continue
+        if ORE_GATE:
+            if hsv_all is None:
+                hsv_all = cv2.cvtColor(fr.img, cv2.COLOR_BGR2HSV)
+            ok_, why_ = ore_blob_ok(fr, hsv_all, lab, i, (x, y, w, h), names)
+            if not ok_:
+                GATE_LAST[why_] = GATE_LAST.get(why_, 0) + 1
+                continue
         dx, dy = base[0] - feet[0], base[1] - feet[1]
         gd = float(math.hypot(dx, dy * ROCK_DY_WEIGHT))        # ระยะบนพื้นโดยประมาณ (ถ่วงแนวตั้ง)
         rocks.append({"base": base, "bbox": (x, y, w, h), "area": a,
@@ -825,22 +922,16 @@ def find_rocks(fr, names, profiles):
 
 def find_rocks_adaptive(fr, names, profiles):
     """-> (หินเรียงใกล้->ไกล, มาสก์, โปรไฟล์ที่ใช้)
-    แสงฉากจริง (visual_period) เชื่อถือกว่านาฬิกา OCR ช่วงรอยต่อ: ถ้าแสงฉากอยู่นอกโปรไฟล์ที่นาฬิกาบอก
-    ลองโปรไฟล์ตามแสงฉากก่อน (เจอหิน >=1 ใช้เลย) ไม่เจอค่อยกลับมาใช้ตามนาฬิกา
-    ถ้าแสงฉากอยู่ในโปรไฟล์ของนาฬิกาอยู่แล้ว ใช้ตามนาฬิกา ไม่เจอจึงลองช่วงข้างเคียง (dawn)"""
-    vis = visual_period(fr.img)
+    fix79: ใช้โปรไฟล์ตามนาฬิกาเกมเท่านั้น ไม่เจอแล้วแสงฉากเป็น dawn จริงถึงลอง dawn เพิ่ม"""
+    # fix79: ใช้โปรไฟล์ตามนาฬิกาเท่านั้น (เดิมเอาโทนจากแสงฉากมาลองก่อน/เติมให้ -> กลางวันโดนใส่โปรไฟล์ night แล้วจับอาวุธเรืองแสง/กระจกบ้านเป็นหิน)
+    # เสริม dawn ให้เฉพาะตอนแสงฉากเป็น dawn จริงและนาฬิกาไม่ได้บอก dawn มา
     names = list(names)
-    if vis in names:
-        order = [names] + ([["dawn"]] if "dawn" not in names else [])
-    else:
-        order = [[vis], names]
-    last = ([], None, names)
-    for grp in order:
-        rocks, m = find_rocks(fr, grp, profiles)
-        if rocks:
-            return rocks, m, grp
-        last = (rocks, m, grp)
-    return last
+    rocks, m = find_rocks(fr, names, profiles)
+    if not rocks and "dawn" not in names and visual_period(fr.img) == "dawn":
+        r2, m2 = find_rocks(fr, ["dawn"], profiles)
+        if r2:
+            return r2, m2, ["dawn"]
+    return rocks, m, names
 
 
 # =============================================================================
@@ -1087,13 +1178,8 @@ class ClockReader:
         self.update(fr)
         m = self.now_minutes()
         if m is not None:
-            names, per, src = profiles_for(m), minutes_to_period(m), self.source
-            v = visual_period(fr.img)
-            if v not in names:                       # เวลากับแสงฉากขัดกัน (ตอนเช้า/ค่ำ) ใช้โทนของแสงจริงร่วมด้วย
-                names = names + [v]
-                if v == "night" and per == "day":
-                    per, src = "night", "แสง"
-            return names, per, fmt_min(m), src
+            # fix79: เชื่อนาฬิกาเกมอย่างเดียว (เดิมเอาโทนแสงฉากมาเติม/ทับ -> กลางวันโดนอ่านเป็น night เพราะเงา แล้วจับอาวุธเรืองแสง/กระจกบ้านเป็นหิน)
+            return profiles_for(m), minutes_to_period(m), fmt_min(m), self.source
         if CLOCK_FALLBACK_VISUAL:
             p = visual_period(fr.img)
             return ([p, "dawn"] if p != "dawn" else ["dawn"]), p, "--:--", "visual"
@@ -1610,9 +1696,16 @@ BOX_TOL = 4
 BAG_BOX_COORD = (6349, 13447)  # กระเป๋าเต็ม -> เดินไปพิกัดนี้ (ใกล้เคียงพอ) แล้วหยุดรอผู้ใช้เคลียร์
 BAG_BOX_TOL = 22
 GOTO_MAX_STEPS = 60
-MAX_ROCK_GREF_FAR = 520        # สแกนครบรอบแล้วไม่เจอแร่ใกล้ -> ยอมรับแร่ไกลถึงค่านี้ (ตีเสร็จแล้วกลับไปใช้ค่าใกล้)
-MAX_ROCK_GREF = 330            # ไม่ไล่ตามแร่ที่ไกลกว่านี้ (ไกล = เดินหลุดจุดขุดไปเมือง/ป่า) เห็นแต่ไกลให้หมุน/เดินสุ่มสั้นๆ แทน
-PULL_BACK = 10**9                 # ต้นรอบ: ห่างจุดขุดเกินนี้ -> เดินกลับ
+MAX_ROCK_GREF_FAR = 560        # สแกนครบรอบแล้วไม่เจอแร่ใกล้ -> ยอมรับแร่ไกลถึงค่านี้ (ตีเสร็จแล้วกลับไปใช้ค่าใกล้)
+MAX_ROCK_GREF = 470            # ไม่ไล่ตามแร่ที่ไกลกว่านี้ (ไกล = เดินหลุดจุดขุดไปเมือง/ป่า) เห็นแต่ไกลให้หมุน/เดินสุ่มสั้นๆ แทน
+PULL_BACK = 55                    # ต้นรอบ: ห่างจุดขุด (--pos) เกินนี้ (หน่วยพิกัด) -> เดินกลับจุดตั้งต้นก่อนหาแร่
+# --- fix79: กันตัวละครหลุดพื้นที่ขุด (เดินตามของหลอก/เดินสุ่มจนเข้าป่า-เมือง-บ้าน) ใช้พิกัดที่อ่านทุก ~25 วิ ---
+AREA_RADIUS = 75                  # ห่างจุดตั้งต้นเกินนี้ = "หลุดพื้นที่" -> ยามสั่งเดินกลับ (ตอนกำลังตีแร่ ไม่ขัดจังหวะก่อน)
+AREA_FORBID = [(6200, 13380, 6352, 13620)]   # สี่เหลี่ยมต้องห้าม (x1,y1,x2,y2) = กำแพงเมือง/ป่าฝั่งตะวันตก: เข้าแล้วหยุดทันที (ใช้เฉพาะเมื่อจุดตั้งต้นอยู่นอกสี่เหลี่ยมนี้)
+AREA_HOME_TOL = 15                # เดินกลับถึงระยะนี้จากจุดตั้งต้นถือว่าถึง
+AREA_RETURN_STEPS = 40            # เดินกลับได้สูงสุดกี่ก้าว (ก้าวละ <=1.8 วิ + อ่านพิกัด)
+AREA_MAX_RETURNS = 3              # หลุดแล้วดึงกลับเกินกี่ครั้งใน 10 นาที = หยุดเตือนผู้ใช้
+NO_ORE_STOP_SEC = 720             # ไม่ตีแร่สำเร็จเลยเกินกี่วินาที (แร่หมด/ยืนผิดที่) -> หยุดเตือนผู้ใช้ (0 = ไม่หยุด)
 TOWN_X_MIN = -1              # x ต่ำกว่านี้ = เขตเมือง/อาคาร ห้ามเดินสุ่มเข้า
 LEASH = 10**9                     # หาหินแล้วเดินหลุดจากจุดมองหาเกินกี่หน่วย -> กลับไปจุดมองหาก่อน
 CAL_MS = 1200                  # เดินทดสอบเพื่อเรียนรู้ทิศ (พิกัด<->จอย) ครั้งละกี่ ms
@@ -2184,6 +2277,21 @@ class Camera:
         return sh
 
 
+def area_state(c, home):
+    """fix79: พิกัดนี้ยังอยู่ในพื้นที่ขุดไหม -> (ระดับ, เหตุผล): 0 ปกติ / 1 ห่างเกิน PULL_BACK (ดึงกลับต้นรอบ) / 2 ห่างเกิน AREA_RADIUS (หลุด) / 3 เขตต้องห้าม (หยุด)"""
+    if not c or not home:
+        return 0, ""
+    for x1, y1, x2, y2 in AREA_FORBID:
+        if x1 <= c[0] <= x2 and y1 <= c[1] <= y2 and not (x1 <= home[0] <= x2 and y1 <= home[1] <= y2):
+            return 3, "เข้าเขตเมือง/ป่า (ต้องห้าม)"
+    d = math.hypot(c[0] - home[0], c[1] - home[1])
+    if d > AREA_RADIUS:
+        return 2, f"ห่างจุดขุด {d:.0f} หน่วย (เกิน {AREA_RADIUS})"
+    if d > PULL_BACK:
+        return 1, f"ห่างจุดขุด {d:.0f} หน่วย (เกิน {PULL_BACK})"
+    return 0, ""
+
+
 class Nav:
     """เดินไปตามพิกัด: เรียนรู้ก่อนว่า 'ดันจอยขึ้น/ขวา' พิกัดเปลี่ยนทางไหนเท่าไร (กล้องไม่หมุน ทิศจึงคงที่)"""
 
@@ -2570,13 +2678,73 @@ class RockLoop:
         now = time.time()
         if now - self._tcoord >= GUARD_COORD_EVERY:
             self._tcoord = now
-            if read_coords_once(fr):
+            _c = read_coords_once(fr)
+            if _c:
                 self._nocoord = 0
+                self._area_check(_c)
             else:
                 self._nocoord += 1
                 log(f"[ยาม] อ่านพิกัดไม่ได้ {self._nocoord}/{GUARD_COORD_FAILS}")
                 if self._nocoord >= GUARD_COORD_FAILS:
                     self.fail_stop("อ่านพิกัดไม่ได้", fr)
+
+    def _area_check(self, c):
+        """fix79: ยามตรวจว่ายังอยู่ในพื้นที่ขุด (อ่านเจอนอกเขต -> ยืนยันด้วยโหวต 3 ภาพก่อน)
+        เข้าเขตต้องห้าม (เมือง/ป่า) = หยุดทันที / ห่างเกิน AREA_RADIUS = AreaOut (ถ้ากำลังตีแร่ -> run() เดินกลับจุดตั้งต้น)"""
+        if not self.search_pt:
+            return
+        lv, why = area_state(c, self.search_pt)
+        if lv < 2:
+            return
+        c2 = self.nav.read_stable(timeout=6.0)
+        if not c2:
+            return
+        lv, why = area_state(c2, self.search_pt)
+        if lv < 2:
+            return
+        log(f"[ยาม] หลุดพื้นที่ขุด ระดับ {lv}: {why} พิกัด {c2}")
+        if lv >= 3:
+            self.fail_stop(f"เข้าเขตต้องห้าม {c2[0]},{c2[1]} ({why})", self.frame(guard=False))
+        if getattr(self, "_area_armed", False):
+            raise AreaOut(why)
+
+    def _return_home(self, why, count=True):
+        """fix79: หลุดพื้นที่ขุด -> เดินกลับจุดตั้งต้นตามพิกัด (จำกัดก้าว) แล้วเริ่มรอบใหม่
+        กลับไม่ได้ / ยังหลุดอยู่ / หลุดซ้ำเกิน AREA_MAX_RETURNS ครั้งใน 10 นาที = หยุดแล้วเตือน (ให้ผู้ใช้ย้ายตัวละครกลับ)"""
+        if not self.search_pt:
+            return
+        if count:
+            now = time.time()
+            self._area_log = [t for t in getattr(self, "_area_log", []) if now - t < 600] + [now]
+            if len(self._area_log) > AREA_MAX_RETURNS:
+                self.fail_stop(f"หลุดพื้นที่ขุดซ้ำ {len(self._area_log)} ครั้งใน 10 นาที ({why})", self.frame(guard=False))
+        ui(f"📍 หลุดพื้นที่ขุด ({why}) → เดินกลับจุดตั้งต้น {self.search_pt[0]},{self.search_pt[1]}")
+        try:
+            self._restore_tilt()
+        except Stop:
+            raise
+        except Exception as e:
+            log(f"[พื้นที่] คืนกล้องพลาด {e!r}")
+        self.nav.M = None                                      # กล้องหมุนมาแล้ว ทิศจอย<->พิกัดเปลี่ยน ให้เรียนรู้ใหม่
+        try:
+            self.nav.goto(self.search_pt, AREA_HOME_TOL, "จุดตั้งต้น", max_steps=AREA_RETURN_STEPS)
+        except Stop:
+            raise
+        except Exception as e:
+            log(f"[พื้นที่] เดินกลับผิดพลาด {e!r}")
+        c = self.nav.read_stable()
+        if not c or area_state(c, self.search_pt)[0] >= 2:
+            self.fail_stop(f"หลุดพื้นที่ขุดและเดินกลับไม่สำเร็จ ({why})", self.frame(guard=False))
+        ui(f"✅ กลับเข้าพื้นที่แล้ว {c[0]},{c[1]}")
+
+    def _no_ore_check(self):
+        """fix79: ไม่ได้ตีแร่สำเร็จเลยนานเกิน NO_ORE_STOP_SEC (แร่หมด/ยืนผิดที่) -> หยุดเตือน ไม่หมุนหา-เดินสุ่มไปเรื่อยๆ"""
+        t0 = getattr(self, "_last_prog_t", None)
+        if t0 is None:
+            self._last_prog_t = time.time()
+            return
+        if NO_ORE_STOP_SEC and time.time() - t0 > NO_ORE_STOP_SEC:
+            self.fail_stop(f"ไม่เจอ/ตีแร่ไม่ได้เกิน {NO_ORE_STOP_SEC // 60} นาที (แร่หมดบริเวณนี้?) ให้ย้ายตัวละครไปจุดที่มีแร่", self.frame(guard=False))
 
     def startup_check(self):
         """ก่อนเริ่ม: ต้องเห็นปุ่มตีและอ่านพิกัดได้ ไม่งั้นหยุดทันที"""
@@ -2661,26 +2829,26 @@ class RockLoop:
         return True
 
     def _pull_back(self):
-        """ต้นรอบ: ถ้าตัวละครหลุดจากจุดขุดเกิน PULL_BACK หน่วย หรือเข้าเขตเมือง (x<TOWN_X_MIN) -> เดินกลับจุดมองหา"""
+        """ต้นรอบ: ห่างจุดขุดเกิน PULL_BACK หน่วย (หรือหลุดพื้นที่) -> เดินกลับจุดตั้งต้นก่อนหาแร่ (fix79 ใช้ area_state)"""
         if not self.search_pt:
             return
         try:
             c = read_coords_once(self.dev.grab())
+            if not c or area_state(c, self.search_pt)[0] == 0:
+                return
+            c = self.nav.read_stable()                         # อ่านเดี่ยวๆ เพี้ยนบ่อย (13422 -> 13122) ยืนยันด้วยค่าที่อ่านซ้ำตรงกัน + ซ่อมเลข
             if not c:
                 return
+            lv, why = area_state(c, self.search_pt)
+            if lv == 0:
+                return
             d = math.hypot(c[0] - self.search_pt[0], c[1] - self.search_pt[1])
-            if d > PULL_BACK or c[0] < TOWN_X_MIN:
-                c = self.nav.read_stable()                         # อ่านเดี่ยวๆ เพี้ยนบ่อย (13422 -> 13122) ยืนยันด้วยค่าที่อ่านซ้ำตรงกัน + ซ่อมเลข
-                if not c:
-                    return
-                d = math.hypot(c[0] - self.search_pt[0], c[1] - self.search_pt[1])
-                if d <= PULL_BACK and c[0] >= TOWN_X_MIN:
-                    return
-                if d > 150:
-                    log(f"[จุดมองหา] พิกัด {c} ห่าง {d:.0f} มากผิดปกติ (อ่านเพี้ยน?) -> ไม่เดินกลับ")
-                    return
-                ui(f"📍 หลุดจากจุดขุด ({c[0]},{c[1]} ห่าง {d:.0f}) เดินกลับ")
-                self.nav.goto(self.search_pt, GOTO_TOL, "จุดมองหา", max_steps=8)
+            if d > 150:
+                log(f"[จุดมองหา] พิกัด {c} ห่าง {d:.0f} มากผิดปกติ (อ่านเพี้ยน?) -> ไม่เดินกลับ")
+                return
+            if lv >= 3:
+                self.fail_stop(f"เข้าเขตต้องห้าม {c[0]},{c[1]} ({why})", self.frame(guard=False))
+            self._return_home(why, count=(lv >= 2))
         except Stop:
             raise
         except Exception as e:
@@ -2733,6 +2901,8 @@ class RockLoop:
     def _rocks_now(self):
         fr = self.frame()
         rocks, _ = self.rocks_in(fr)
+        if GATE_LAST:
+            log("[กรอง] ตัดก้อนที่ไม่ใช่แร่: " + ", ".join(f"{k}={v}" for k, v in GATE_LAST.items()))
         return sorted((r for r in rocks if not self.blacklisted(r) and float(r.get("gref", r["dist"])) <= getattr(self, "rock_limit", MAX_ROCK_GREF)), key=rock_rank)
 
     def scan360(self):
@@ -2856,6 +3026,7 @@ class RockLoop:
     def find_target(self):
         """หมุนรอบตัว 360° (แบ่งเป็นช่วง) หาหิน เจอแล้วคืนก้อนที่ใกล้สุด ไม่เจอเดินสุ่มสั้นๆ แล้วหมุนหาใหม่"""
         for rnd in range(ROCKS_PER_VISIT):
+            self._no_ore_check()
             ui("🔎 หมุนมองหาหิน 360°" if self.cam.ok else "🔎 มองหาหิน")
             rock = self.scan360()
             if k_report(self, rnd, rock):
@@ -2909,7 +3080,19 @@ class RockLoop:
         m[max(0, cy1):cy2, max(0, cx1):cx2] = 0
         x1, y1, x2, y2 = fr.box(NEAR_BOX)
         sub = cv2.morphologyEx(m[y1:y2, x1:x2], cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
-        return float((sub > 0).sum()) / (fr.sx * fr.sy)
+        if not ORE_GATE:
+            return float((sub > 0).sum()) / (fr.sx * fr.sy)
+        # fix79: นับเฉพาะก้อนที่สีแกนเหมือนแร่จริง (เดิมนับพิกเซลสีหินแบบหลวมทุกอย่าง -> หญ้า/ใบไม้/ลำต้นในกรอบก็ครบ 9000 แล้วขึ้น "ชิดหินแล้ว" ทั้งที่ยังไม่ถึง)
+        hsv = cv2.cvtColor(fr.img[y1:y2, x1:x2], cv2.COLOR_BGR2HSV)
+        n, lab, st, _ = cv2.connectedComponentsWithStats(sub, connectivity=8)
+        tot = 0
+        for i in range(1, n):
+            a = int(st[i, cv2.CC_STAT_AREA])
+            if a < 60:
+                continue
+            if ore_color_ok(self.names, ore_stats(hsv[lab == i])):
+                tot += a
+        return float(tot) / (fr.sx * fr.sy)
 
     def probe_hit(self):
         """กดตี 1 ครั้งแล้วรอแถบเป้า -> True ถ้าตีโดนแร่ (หรือชื่อยังไม่ชัด) / False ถ้าไม่ขึ้นแถบหรือไม่ใช่แร่"""
@@ -3136,11 +3319,11 @@ class RockLoop:
                 if last_seg is not None and ATTACK_TRY_DIST > 0 and last_seg <= 1.8 * ATTACK_TRY_DIST * fr.sy and last_inlane:
                     ui("📍 หินหายตอนชิดตัว (ตัวละครบังหิน) → ลองกดตี")
                     return self._arrived(fr)
-                if last_inlane and last_t is not None and last_t <= 1.3 and float(fr.img.mean()) > 15:   # จอดำ = ภาพผิดปกติ ไม่ใช่ตัวละครบัง
+                if last_inlane and last_t is not None and last_t <= LOST_BLIND_T and float(fr.img.mean()) > 15:   # จอดำ = ภาพผิดปกติ ไม่ใช่ตัวละครบัง (fix79: ก่อนหายต้องอยู่ใกล้พอ เดิม 1.3 = ไกลเกินจนเดินสุ่มสี่สุ่มห้าตามของหลอก)
                     # หินอยู่หน้าตัวละครแต่ถูกตัวละครบัง/หายตอนใกล้: ยังไม่ถึงระดับชิดเท้า -> เดินตรงเข้าตามระยะที่วัดไว้ก่อนหายแล้วค่อยกดตี
                     span_l = max(1.0, feet[1] - fr.A("char_head")[1])
                     if last_t > ARRIVE_T:
-                        ms_l = int(min(1500, max(250, (last_t - REACH_LEVELS[0]) * span_l * WALK_MS_PER_PX * 0.5)))   # เดินสั้นลง (เดิมเลยหินไปไกล) ขาดนิดดีกว่าเลย ตีไม่โดนจะขยับเข้าเอง
+                        ms_l = int(min(LOST_BLIND_MS, max(250, (last_t - REACH_LEVELS[0]) * span_l * WALK_MS_PER_PX * 0.5)))   # เดินสั้นลง (เดิมเลยหินไปไกล) ขาดนิดดีกว่าเลย ตีไม่โดนจะขยับเข้าเอง
                         ui(f"📍 หินถูกตัวละครบัง ยังไม่ชิดเท้า → เดินตรงเข้าอีก {ms_l}ms แล้วกดตี")
                         log(f"[เดิน] หายตอน t={last_t:.2f} เดินตรง {ms_l}ms")
                         d.joystick(0, -1, ms_l)
@@ -3313,12 +3496,15 @@ class RockLoop:
             if bar["engaged"]:
                 name = read_target_name(fr, bar)
                 v = name_verdict(name, self.period)
-                if NAME_TILT and self.cam.ok and (v == "unknown" or (v == "bad" and self.period != "night")):
+                false_bar = v == "unknown" and bar["hp"] <= 0.02      # fix79: แถบ "ติด" แต่ชื่ออ่านไม่ออกและเลือด 0% = อ่านผิด (กรอบ UI/เลขดาเมจ) ไม่ใช่ตีโดน
+                if NAME_TILT and self.cam.ok and not false_bar and (v == "unknown" or (v == "bad" and self.period != "night")):
                     v, name = self.reread_name_tilted(name, v)   # ตีโดนแล้ว (แถบเลือดขึ้น) แต่ชื่อไม่ชัด/อ่านว่าไม่ใช่แร่ตอนกลางวัน -> ก้มกล้องอ่านซ้ำก่อนตัดสิน
-                short = (name.split("|")[0].strip() or "?")[:14]
-                ui(f"⚔️ ตี: {short.title()} เลือด {bar['hp'] * 100:.0f}%")
-                log(f"[ตี] ชื่อที่อ่านได้ '{name}' -> {v}")
-                return v
+                if not false_bar:
+                    short = (name.split("|")[0].strip() or "?")[:14]
+                    ui(f"⚔️ ตี: {short.title()} เลือด {bar['hp'] * 100:.0f}%")
+                    log(f"[ตี] ชื่อที่อ่านได้ '{name}' -> {v}")
+                    return v
+                log(f"[ตี] แถบติดแต่ชื่ออ่านไม่ได้และเลือด 0% -> ถือว่ายังไม่โดน ({t + 1}/{ENGAGE_TRIES})")
             log(f"[ตี] ยังไม่โดนเป้า ({t + 1}/{ENGAGE_TRIES}) -> ขยับเข้าใกล้อีกนิด")
             save_event(f"miss{t + 1}", fr)
             rocks, _ = self.rocks_in(fr)
@@ -3711,10 +3897,14 @@ class RockLoop:
             res = self.hit_once(rock)
             if res in ("ore", "unknown"):
                 self.stats["ตีสำเร็จ"] += 1
+                self._last_prog_t = time.time()                    # fix79: นาฬิกา "ตีแร่สำเร็จล่าสุด" (ไว้หยุดเมื่อไม่เจอแร่นานเกิน NO_ORE_STOP_SEC)
                 if res == "ore" and getattr(self, "_cur_col", None):
                     self.ore_col = (self._cur_col[0], self._cur_col[1], time.time())     # จำสีแร่ที่ตีโดนจริงไว้เทียบ
                     log(f"[สีแร่] จำ H={self._cur_col[0]:.0f} S={self._cur_col[1]:.0f}")
-                self._hit_ok_t = time.time()                       # ตีโดนแล้ว (แถบเลือดขึ้น) -> ถ้าอ่านเลือดไม่ได้ช่วงสั้นๆ ให้ตีต่อ ไม่ทิ้ง
+                if res == "ore":                                   # fix79: เฉพาะชื่อยืนยันว่าเป็นแร่ (เดิมนับ "ชื่อไม่ชัด" ด้วย -> อ่านเลือดไม่ได้แล้วตีต่อ 10 รอบ ตีอากาศ)
+                    self._hit_ok_t = time.time()                   # ตีโดนแล้ว (แถบเลือดขึ้น) -> ถ้าอ่านเลือดไม่ได้ช่วงสั้นๆ ให้ตีต่อ ไม่ทิ้ง
+                else:
+                    self._hit_ok_t = 0
                 ui("✅ ตีโดน ชื่อตรงแร่" if res == "ore" else "✅ ตีโดน (อ่านชื่อไม่ชัด)")
                 self.report_time("ตีสำเร็จ" if res == "ore" else "ตีสำเร็จ(ชื่อไม่ยืนยัน)")
                 tilt_done = 0
@@ -3785,6 +3975,7 @@ class RockLoop:
 
     def run(self, max_rounds=0):
         self.setup()
+        self._last_prog_t = time.time()
         while True:
             self.stats["รอบ"] += 1
             r = self.stats["รอบ"]
@@ -3794,8 +3985,16 @@ class RockLoop:
             self._restore_tilt()
             self._pull_back()
             self.go_search()
+            self._no_ore_check()
+            self._area_armed = True
             try:
                 ok = self.mine_one()
+            except AreaOut as e:                                   # fix79: หลุดพื้นที่ขุดระหว่างตีแร่ -> เดินกลับจุดตั้งต้น แล้วเริ่มรอบใหม่
+                self._area_armed = False
+                self.err_streak = 0
+                self.rock_limit = MAX_ROCK_GREF
+                self._return_home(str(e))
+                continue
             except Exception as e:                                 # error แปลกๆ: เก็บรายละเอียดลงล็อกแล้วเริ่มรอบใหม่ (ซ้ำเกิน 5 ครั้งติดถึงหยุด)
                 import traceback
                 self.err_streak = getattr(self, "err_streak", 0) + 1
@@ -3806,6 +4005,8 @@ class RockLoop:
                 self._restore_tilt()
                 nap(1.0)
                 continue
+            finally:
+                self._area_armed = False
             self.rock_limit = MAX_ROCK_GREF
             self.err_streak = 0
             self._restore_tilt()                                   # ตีเสร็จแล้ว ค่อยคืนกล้อง (ถ้าเจอแร่ตอนก้ม/เงยกล้อง)
