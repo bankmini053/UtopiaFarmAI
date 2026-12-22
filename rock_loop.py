@@ -1767,11 +1767,47 @@ def bag_ring_read(fr, roi_name="bag_ring2"):
     return res
 
 
+RING_YELLOW_FULL = 0.45         # ring2: วงเหลืองคลุมมุมเกินนี้ = เต็ม (ภาพจริง: เต็ม 0.57-1.0 / ไม่เต็ม 180 ภาพ <= 0.23)
+
+
+def ring_yellow(fr, roi_name="bag_ring2"):
+    """ring2: วงแหวนเป็นเส้นบาง ค่ากลางของแถบ (fix82) เจือพื้นหลังจนอ่าน 'unknown' ทั้งที่วงเหลืองเต็ม
+    -> แต่ละมุมหาพิกเซลเส้นเหลือง/เขียวตามแนวรัศมี และต้องสว่างกว่าพื้นหลังนอกวง (กันหญ้าเหลือง) -> (สัดส่วนเหลือง, เขียว)"""
+    x1, y1, x2, y2 = ROI[roi_name]
+    img = fr.img if fr.img.shape[:2] == (720, 1210) else cv2.resize(fr.img, (1210, 720), interpolation=cv2.INTER_AREA)
+    cx, cy, wr = (x1 + x2) / 2.0, (y1 + y2) / 2.0, float(x2 - x1)
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV).astype(int)
+    H, W = hsv.shape[:2]
+    y = g = n = 0
+    for a in np.linspace(0, 2 * np.pi, 72, endpoint=False):
+        if a <= np.pi / 2 + 0.06:                                 # จุดแดงแจ้งเตือนมุมขวาบน
+            continue
+        n += 1
+        px = lambda q: hsv[min(H - 1, max(0, int(round(cy - q * wr * math.cos(a))))), min(W - 1, max(0, int(round(cx + q * wr * math.sin(a)))))]
+        c = [px(q) for q in np.linspace(0.28, 0.45, 10)]
+        o = np.median([px(q)[2] for q in np.linspace(0.50, 0.60, 4)])
+        wy = [p[2] for p in c if 18 <= p[0] <= 36 and p[1] >= 100 and p[2] >= 150]
+        if len(wy) >= 2 and max(wy) > o * 1.12:
+            y += 1
+        elif sum(1 for p in c if 45 <= p[0] <= 85 and p[1] >= 100 and p[2] >= 110) >= 2:
+            g += 1
+    return y / float(n), g / float(n)
+
+
 def _bag_state_at(fr, roi_name):
     """'ok' = ยังไม่เต็ม | 'full' = วงเต็มและเป็นสีเหลือง-ส้ม-แดง (ที่กำหนด: เหลือง = หยุด) | 'unknown'"""
     r = bag_ring_read(fr, roi_name)
     BAG_LAST.clear()
     BAG_LAST.update(r)
+    try:
+        yy, gg = ring_yellow(fr, roi_name)
+        BAG_LAST.update(yellow=yy, green=gg)
+        if yy >= RING_YELLOW_FULL and gg <= 0.25:
+            return "full"
+        if r["state"] == "full" and yy < 0.25:                    # วิธีเดิมว่าเต็ม แต่ไม่เห็นเส้นเหลืองจริง = หลอก
+            return "ok"
+    except Exception as e:
+        log(f"[กระเป๋า] อ่านวงเหลืองพลาด {e!r}")
     return r["state"]
 
 
@@ -3259,7 +3295,7 @@ class RockLoop:
         ui("🎒 กระเป๋าเต็ม → กดหินวาร์ปกลับบ้าน")
         try:
             fr = self.frame(guard=False, fast=True)
-            log(f"[กระเป๋า] วัดวงแหวน: เส้นสีอุ่น {BAG_LAST.get('warm', 0):.0%} รางมืด {BAG_LAST.get('track', 0):.0%} เขียว {BAG_LAST.get('cool', 0):.0%} ({BAG_LAST.get('n', 0)} มุม)")
+            log(f"[กระเป๋า] วัดวงแหวน: เส้นสีอุ่น {BAG_LAST.get('warm', 0):.0%} รางมืด {BAG_LAST.get('track', 0):.0%} เขียว {BAG_LAST.get('cool', 0):.0%} วงเหลือง {BAG_LAST.get('yellow', 0):.0%} ({BAG_LAST.get('n', 0)} มุม)")
             save_event("bagfull", fr)
             self.dev.tap(*fr.A("warp_slot"))
             nap(14.0)                                              # รอร่ายวาร์ป
