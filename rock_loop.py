@@ -2380,10 +2380,10 @@ class Camera:
             except Exception:
                 d0 = 0
             sign = getattr(self, "pitch_sign", None)
-            if not sign:
-                if d0:
-                    self.tilt_restore(d0)
-                return False
+            if not sign:                                # fix89: ก้มสุดอยู่แล้ว ลากก้มเลยไม่ขยับ วัดทิศไม่ได้ -> ใช้ทิศที่วัดได้ประจำบนเครื่องนี้ (+ = ก้ม)
+                sign = 1
+                self.pitch_sign = 1
+                log("[กล้อง] วัดทิศก้มไม่ได้ (ก้มสุดอยู่แล้ว) ใช้ +1 = ก้ม")
         pa = "y" if self.axis == "x" else "x"
         left = PITCH_FLOOR_PX
         while left > 0:
