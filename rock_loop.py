@@ -695,6 +695,9 @@ class Device:
         if not self.camera_available():
             return False
         sx, sy = self.last.A("camera_start")
+        alt = getattr(self, "cam_start", None)                   # home2: อยู่บ้านมีปุ่ม "รายการของใกล้ตัว" ทับจุดลากเดิม (937,345) นิ้วโดนปุ่ม กล้องไม่หมุน
+        if alt:
+            sx, sy = alt[0] * self.last.sx, alt[1] * self.last.sy
         self._swipe((sx, sy), (sx + dx_px, sy + dy_px), ms, TOUCH_BACKEND["camera"])
         return True
 
@@ -2825,6 +2828,9 @@ OPEN_TPL_THR = 0.60
 MYBAG_TPL_THR = 0.60
 CLOSE_X = (1182, 26)                   # ปุ่ม X ขาวมุมขวาบน ปิดหน้าต่างกล่อง
 SELL_WORDS = ("sell", "sel", "ell")
+HOME_CAM_START = (760, 250)            # จุดเริ่มลากกล้องตอนอยู่บ้าน (ไม่ทับปุ่ม)
+NEAR_LIST_BTN = (937, 345)             # ปุ่มรายการของใกล้ตัว (ขึ้นเมื่ออยู่ใกล้ของที่กดได้)
+MENU_NEXT = (708, 387)                 # ลูกศร > เลือกของชิ้นถัดไปในหน้าเมนูกล่อง
 HOME_WARP_PT = (6339, 13453)           # จุดที่หินวาร์ปพามา
 _HOME_TPL = {}
 
@@ -3306,7 +3312,11 @@ class RockLoop:
         if HOME_DEPOSIT:
             ok = False
             try:
-                ok = self.deposit_home()
+                self.dev.cam_start = HOME_CAM_START
+                try:
+                    ok = self.deposit_home()
+                finally:
+                    self.dev.cam_start = None
             except Stop:
                 raise
             except Exception as e:
@@ -3315,6 +3325,22 @@ class RockLoop:
             if ok:
                 return
         raise Stop("กระเป๋าเต็ม — กดหินวาร์ปกลับบ้านแล้ว รอเคลียร์ของ")
+
+    @staticmethod
+    def _menu_is_sell(fr):
+        """แถบชื่อบนสุดกลางจอ (0-32px) เป็น sell ไหม"""
+        x1, y1, x2, y2 = fr.box((520, 0, 700, 34))
+        g = cv2.resize(fr.img[y1:y2, x1:x2], None, fx=4, fy=4, interpolation=cv2.INTER_CUBIC)
+        h = cv2.cvtColor(g, cv2.COLOR_BGR2HSV)
+        gr = (h[..., 0] >= 40) & (h[..., 0] <= 85) & (h[..., 1] > 90) & (h[..., 2] > 110)
+        if pytesseract is None or gr.sum() < 200:
+            return False
+        try:
+            t = pytesseract.image_to_string(255 - gr.astype(np.uint8) * 255, config="--psm 7").strip().lower()
+        except Exception:
+            return False
+        log(f"[บ้าน] ชื่อในเมนู '{t}'")
+        return any(w in t for w in SELL_WORDS)
 
     def deposit_home(self):
         """ถึงบ้านแล้ว: หมุนหาป้าย "sell" -> เดินเข้าใกล้ -> กดรูปมือ -> Open the box -> กดแร่ทีละช่อง
@@ -3346,7 +3372,10 @@ class RockLoop:
                 self.cam.turn_by(-off * 0.8)
                 nap(0.5)
                 continue
-            h = find_hand(fr) or fr.A("hand_guess")              # ใกล้กล่องแล้วรูปมือขึ้น: กดมือ
+            h = find_hand(fr)                                    # ใกล้กล่องแล้วรูปมือขึ้น: กดมือ
+            if h is None:                                        # ไม่เห็นมือ: สลับลองตำแหน่งมือ / ปุ่มรายการของใกล้ตัว
+                h = fr.A("hand_guess") if taps % 2 == 0 else (int(NEAR_LIST_BTN[0] * fr.sx), int(NEAR_LIST_BTN[1] * fr.sy))
+            log(f"[บ้าน] กล่องอยู่กลางจอแล้ว กดมือที่ {h[0]},{h[1]}")
             d.tap(*h)
             taps += 1
             nap(1.8)
@@ -3368,7 +3397,21 @@ class RockLoop:
             save_event("home_nobox", self.frame(guard=False, fast=True))
             return False
         fr = self.frame(guard=False, fast=True)
+        for k in range(9):                                       # ชื่อบนสุดต้องเป็น sell (แถวนั้นมีกล่องอื่นด้วย) ไม่ใช่ = กดลูกศรเลือกชิ้นถัดไป
+            if self._menu_is_sell(fr):
+                break
+            log(f"[บ้าน] เมนูนี้ไม่ใช่กล่อง sell -> เลือกชิ้นถัดไป {k + 1}")
+            d.tap(int(MENU_NEXT[0] * fr.sx), int(MENU_NEXT[1] * fr.sy))
+            nap(1.2)
+            fr = self.frame(guard=False, fast=True)
+        else:
+            ui("⚠️ เปิดเมนูได้แต่ไม่เจอกล่องชื่อ sell")
+            save_event("home_notsell", fr)
+            return False
         ob = find_tpl(fr, "open_box", (700, 180, 1210, 420), OPEN_TPL_THR)
+        if not ob:
+            save_event("home_noopen", fr)
+            return False
         ui("📦 กด Open the box")
         d.tap(ob[1], ob[2])
         bag_ok = False
