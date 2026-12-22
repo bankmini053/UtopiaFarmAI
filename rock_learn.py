@@ -30,6 +30,7 @@ COMPARE_FILE = os.path.join(R.DEBUG_DIR, "learn_compare.csv")
 SPOT_MERGE = 6.0          # จุดที่ห่างกันไม่เกินนี้ (หน่วยพิกัด) = จุดแร่เดียวกัน
 RESPAWN_DEFAULT = 300.0   # ยังไม่รู้เวลาเกิดใหม่: เดาไว้ 5 นาที
 RESPAWN_MIN, RESPAWN_MAX = 60.0, 1200.0
+MEMORY_WALK = False       # ทดสอบแล้ว: เดินตามพิกัดอ่าน OCR ทุกก้าว ~1 นาที/ก้าว ช้ากว่าเดินสุ่มมาก -> ปิดไว้จนกว่าจะมีวิธีเดินที่เร็วกว่า (ยังจำจุด/จดสถิติอยู่)
 GO_MIN_DIST = 8.0         # จุดที่ใกล้กว่านี้ = ยืนอยู่แถวนั้นแล้ว (หมุนหาไปแล้ว) ไม่ต้องเดินไป
 GO_MAX_DIST = 40.0        # ไกลกว่านี้ไม่เดินไป (เดินตามพิกัดช้า: อ่านพิกัดทุกก้าว)
 GO_TOL = 7                # ถึงจุดเมื่อห่างไม่เกินนี้
@@ -218,7 +219,7 @@ class LearnLoop(R.RockLoop):
             self.mem.save()
             R.log(f"[เรียนรู้] ไปจุด {self._visit['x']},{self._visit['y']} แล้วไม่เจอ (พลาด {self._visit['miss']})")
             self._visit = None
-        if _now() < getattr(self, "_walk_off_until", 0.0):      # เดินตามพิกัดเพิ่งล้มเหลว: พัก 5 นาที ใช้เดินสุ่มไปก่อน
+        if not MEMORY_WALK or _now() < getattr(self, "_walk_off_until", 0.0):      # เดินตามพิกัดเพิ่งล้มเหลว: พัก 5 นาที ใช้เดินสุ่มไปก่อน
             return super().explore()
         pos = self._pos_now()
         s = self.mem.pick(pos, self.search_pt, self._ok_area) if pos else None
