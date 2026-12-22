@@ -1652,6 +1652,9 @@ def find_hand(fr):
 
 FIGHT_ENABLED = True          # โดนมอนสเตอร์ตี (เลือดตัวละครลด) -> ตีสวนด้วยปุ่มดาบเลย (มอนตายง่าย)
 FIGHT_DROP = 0.05             # เลือดตัวละครลดเกินเท่านี้ระหว่างอ่าน 2 ครั้ง = โดนตี
+FLEE_HP = 0.50                 # เลือดต่ำกว่านี้และยังโดนตี -> เลิกสู้ วิ่งหนีให้พ้นก่อน แล้วค่อยกดหินวาร์ป (โดนตีตอนร่าย = วาร์ปถูกขัด)
+FLEE_MAX_SEC = 150
+FLEE_CAST_SEC = 14.0
 FIGHT_MAX_SEC = 30            # สู้ไม่เกินกี่วินาทีต่อครั้ง
 FIGHT_QUIET_SEC = 4.0         # เลือดไม่ลดต่อเนื่องเท่านี้ = จบการต่อสู้
 
@@ -2853,6 +2856,70 @@ class RockLoop:
         finally:
             self._fighting = False
 
+    def _flee_home(self, hp):
+        """เลือดต่ำ: วิ่งหนีจนเลือดหยุดลด -> กดหินวาร์ป -> เฝ้าเลือดระหว่างร่าย ถ้าโดนตี (ร่ายถูกขัด) วิ่งต่อแล้วกดใหม่
+        จบด้วย Stop เสมอ (ถึงบ้าน / ล้ม / หมดเวลา) ให้ผู้ใช้ตัดสินใจรันต่อ"""
+        self._fighting = True                                    # กันเรียกวนกลับเข้า _watch_fight
+        ui(f"🏃 เลือดเหลือ {hp * 100:.0f}% → วิ่งหนีก่อน แล้วค่อยกดหินกลับบ้าน")
+
+        def look():
+            f = self.dev.grab()
+            if f is None:
+                return None, hp
+            if not sword_present(f)[0]:
+                nap(0.8)                                         # ยืนยันซ้ำ กันภาพสะดุด/จอโหลด
+                f = self.dev.grab()
+                if f is None or not sword_present(f)[0]:
+                    return None, 0.0
+            return f, player_hp(f) or 0.0
+
+        t0 = time.time()
+        legs = (180, 180, 130, 230, 180, 90, 270)                # องศาเทียบทิศกล้อง: ถอยทางที่เดินมาก่อน แล้วค่อยเบี่ยง
+        i = 0
+        f, last = look()
+        while time.time() - t0 < FLEE_MAX_SEC:
+            a = math.radians(legs[i % len(legs)])
+            i += 1
+            self.dev.joystick(math.sin(a), -math.cos(a), 3500)
+            f, cur = look()
+            if f is None:
+                raise Stop("หนีไม่ทัน: ปุ่มดาบหาย (ตัวละครอาจล้ม)")
+            hit = cur < last - 0.02
+            last = cur
+            log(f"[หนี] วิ่ง {i}: เลือด {cur:.0%} {'ยังโดนตี' if hit else 'ไม่โดนตี'}")
+            if hit or i < 2:
+                continue
+            ui("🪨 พ้นแล้ว → กดหินกลับบ้าน")
+            self.dev.tap(*f.A("warp_slot"))
+            t1, broken = time.time(), False
+            while time.time() - t1 < FLEE_CAST_SEC:
+                nap(0.7)
+                g = self.dev.grab()
+                if g is None or not sword_present(g)[0]:         # จอโหลดตอนวาร์ป = ปกติ
+                    continue
+                h2 = player_hp(g) or 0.0
+                if h2 < last - 0.02:
+                    last, broken = h2, True
+                    log(f"[หนี] โดนตีตอนร่าย เลือด {h2:.0%} -> วิ่งต่อ")
+                    break
+                last = max(last, h2)
+            if broken:
+                continue
+            f, cur = look()
+            if f is None:
+                nap(4.0)
+                f, cur = look()
+            if f is None:
+                raise Stop("กดหินแล้วไม่เห็นปุ่มดาบ (ตัวละครอาจล้ม)")
+            save_event("flee", f)
+            set_coord_ref(HOME_WARP_PT)
+            c = read_coords_once(f)
+            if c and math.hypot(c[0] - HOME_WARP_PT[0], c[1] - HOME_WARP_PT[1]) <= 10:
+                raise Stop(f"หนีมอนสเตอร์กลับบ้านสำเร็จ (เลือด {cur:.0%}) รอผู้ใช้")
+            log(f"[หนี] ร่ายจบแต่ยังไม่ถึงบ้าน (พิกัด {c}) ลองใหม่")
+            last = cur
+        raise Stop("หนีมอนสเตอร์ไม่สำเร็จในเวลาที่กำหนด")
+
     def _watch_fight(self, fr):
         """เลือดตัวละครลดฉับพลัน = มอนสเตอร์ตี -> กดดาบรัวสู้กลับจนเลือดหยุดลด"""
         if not FIGHT_ENABLED or getattr(self, "_fighting", False):
@@ -2869,7 +2936,7 @@ class RockLoop:
                     return
                 fc0 = self.dev.grab()
                 if fc0 is not None and (player_hp(fc0) or 0) < 0.30 and sword_present(fc0)[0]:
-                    raise Stop(f"เลือดตัวละครต่ำ ({hp * 100:.0f}%) หยุดกันตาย")
+                    self._flee_home(hp)
             if hp is None or prev is None or prev - hp < FIGHT_DROP:
                 return
             if not sword_present(fr)[0]:
@@ -2883,12 +2950,14 @@ class RockLoop:
             if hp < 0.30:
                 fc0 = self.dev.grab()
                 if fc0 is not None and (player_hp(fc0) or 0) < 0.30 and sword_present(fc0)[0]:
-                    raise Stop(f"เลือดตัวละครต่ำ ({hp * 100:.0f}%) หยุดกันตาย")
+                    self._flee_home(hp)
             fc = self.dev.grab()                              # อ่านซ้ำยืนยัน กันภาพสะดุด/ค่าเด้ง
             hc = player_hp(fc) if fc is not None else None
             if hc is None or prev - hc < FIGHT_DROP:
                 self._php = hc if hc is not None else hp
                 return
+            if hc < FLEE_HP:
+                self._flee_home(hc)
             self._fighting = True
             ui(f"👹 โดนตี เลือด {prev * 100:.0f}%→{hp * 100:.0f}% → ตีสวน")
             t0 = t_hit = time.time()
@@ -2904,6 +2973,8 @@ class RockLoop:
                 if cur is not None:
                     if cur < last - 0.01:
                         t_hit = time.time()
+                        if cur < FLEE_HP:
+                            self._flee_home(cur)
                     last = cur
                 if time.time() - t_hit > FIGHT_QUIET_SEC:
                     break
