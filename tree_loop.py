@@ -606,6 +606,7 @@ class Device:
         self._swipe((cx + ux * r * 0.45, cy + uy * r * 0.45), (cx + ux * r * 0.85, cy + uy * r * 0.85),
                     ms, TOUCH_BACKEND["joystick"])
         self.moved_t = time.time()
+        MOVE_ACC[0] += ms / 1000.0
 
     def walk_and_turn(self, walk_ms, turn_px, turn_ms):
         """เดินตรงค้าง (จอยดันขึ้น) พร้อมกับลากหมุนกล้อง 1 ครั้งยาวช้าๆ (สองนิ้วพร้อมกัน ผ่าน input swipe สองคำสั่งขนานกัน)
@@ -621,6 +622,7 @@ class Device:
                f"input swipe {c1[0]} {c1[1]} {c2[0]} {c2[1]} {int(turn_ms)}; wait")
         self.sh(cmd, timeout=max(walk_ms, turn_ms) / 1000 + 12)
         self.moved_t = time.time()
+        MOVE_ACC[0] += walk_ms / 1000.0
 
     def walk_and_turn_interleave(self, walk_ms, turn_px, turn_ms, chunks=8):
         """เดินตรงสลับกับลากกล้องชิ้นเล็กๆ ต่อเนื่อง (ไม่ต้องใช้สองนิ้วพร้อมกัน ใช้ได้กับ input swipe) เดินช่วงละ walk_ms/chunks
@@ -662,6 +664,7 @@ class Device:
         sc_ += ev(1, 330, 0) + ev(0, 0, 0)
         self.sh(sc_, timeout=max(walk_ms, turn_ms) / 1000 + 20)
         self.moved_t = time.time()
+        MOVE_ACC[0] += walk_ms / 1000.0
 
     def camera_available(self):
         return TOUCH_BACKEND["camera"] != "none"
@@ -1883,7 +1886,9 @@ def snap_coords(c, refs=None):
     return (best[1], best[2]) if best else (c, None)
 
 
-POS_TRUST = [None, 0.0]        # fix81: [(x, y) ตำแหน่งล่าสุดที่เชื่อได้, เวลาที่ได้มา]  OCR ที่อ่านเพี้ยนต้อง "สอดคล้องกับระยะที่เดินได้" จากค่านี้
+MOVE_ACC = [0.0]               # fix86: เวลาเดินสะสมจริง (วินาที) นับเฉพาะตอนดันจอย ไม่นับตอนยืนหมุนกล้อง/ตี
+TRUST_REJ = [0]                # fix86: อ่านพิกัดไม่สอดคล้องติดกันกี่ครั้ง (เกิน 3 = กลับไปใช้ระยะตามเวลาแบบเดิม กันติด)
+POS_TRUST = [None, 0.0, 0.0]   # fix81 (+fix86 ช่อง 3 = MOVE_ACC ตอนได้ค่า): [(x, y) ตำแหน่งล่าสุดที่เชื่อได้, เวลาที่ได้มา]  OCR ที่อ่านเพี้ยนต้อง "สอดคล้องกับระยะที่เดินได้" จากค่านี้
 TRUST_BASE_R = 12.0            # ระยะเผื่อพื้นฐาน (หน่วยพิกัด)
 TRUST_V = 1.5                  # ตัวละครเดินได้ไม่เกินกี่หน่วย/วินาที (วัดจริง ~1.2)
 TRUST_CAP_R = 120.0            # ระยะเผื่อสูงสุด
@@ -1898,7 +1903,13 @@ def snap_trust(c, now=None):
         return c
     now = time.time() if now is None else now
     tx, ty = POS_TRUST[0]
-    R = min(TRUST_CAP_R, TRUST_BASE_R + TRUST_V * max(0.0, now - POS_TRUST[1]))
+    # fix86: เดิมระยะเผื่อโตตามเวลานาฬิกา -> ยืนสู้มอน/หมุนกล้อง 30-60 วิ ระยะเผื่อโตเป็น ~90 แล้วยอมรับเลขอ่านผิด
+    # (6381 อ่านเป็น 6331 = ห่าง 50) ว่าเป็นไปได้ -> บอทคิดว่าเข้าเขตเมืองแล้วเดินหนีออกจากจุด  ตอนนี้นับเฉพาะเวลาที่เดินจริง
+    if TRUST_REJ[0] >= 3:
+        el = max(0.0, now - POS_TRUST[1])
+    else:
+        el = max(0.0, MOVE_ACC[0] - (POS_TRUST[2] if len(POS_TRUST) > 2 else 0.0)) + 1.0
+    R = min(TRUST_CAP_R, TRUST_BASE_R + TRUST_V * el)
     ri = int(math.ceil(R))
     xs, ys = f"{c[0]:04d}", f"{c[1]:05d}"
     cx = [(h, x) for x in range(max(0, tx - ri), tx + ri + 1) for h in (_ham(xs, f"{x:04d}"),) if h <= 2]
@@ -1920,6 +1931,8 @@ def snap_trust(c, now=None):
 def set_coord_ref(pos):
     COORD_REFS[:] = [tuple(pos), tuple(pos)]
     POS_TRUST[0], POS_TRUST[1] = tuple(pos), time.time() - TRUST_INIT_AGE
+    POS_TRUST[2] = MOVE_ACC[0] - TRUST_INIT_AGE                 # fix86: ตอนเริ่มเผื่อผู้ใช้พิมพ์พิกัดคลาด (เท่าเดินมา 20 วิ)
+    TRUST_REJ[0] = 0
 
 
 def load_pos_ref():
@@ -1970,12 +1983,13 @@ def read_coords_once(fr):
         return None
     if c and POS_TRUST[0] is not None:
         c2 = snap_trust(c)
+        TRUST_REJ[0] = TRUST_REJ[0] + 1 if c2 is None else 0
         if c2 is None:
             log(f"[พิกัด] อ่านได้ {c[0]},{c[1]} แต่ไม่สอดคล้องกับตำแหน่งล่าสุด {POS_TRUST[0][0]},{POS_TRUST[0][1]} (เกินระยะที่เดินได้) -> ไม่เชื่อ")
             return None
         if c2 != c:
             log(f"[พิกัด] ซ่อมเลข {c[0]},{c[1]} -> {c2[0]},{c2[1]} (ตามตำแหน่งล่าสุด)")
-        POS_TRUST[0], POS_TRUST[1] = c2, time.time()
+        POS_TRUST[0], POS_TRUST[1], POS_TRUST[2] = c2, time.time(), MOVE_ACC[0]
         if COORD_REFS:
             COORD_REFS[0] = c2
         return c2
