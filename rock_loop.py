@@ -26,6 +26,7 @@ rock_loop.py - บอทวนทดสอบ: จุดมองหา -> ห�
   python rock_loop.py stop                      # สั่งหยุดบอทที่รันอยู่ (หรือกด q + Enter / Ctrl+C ที่หน้าต่างบอท)
 """
 import argparse
+import cmath
 import difflib
 import glob
 import json
@@ -2832,6 +2833,8 @@ SELL_WORDS = ("sell", "sel", "ell")
 HOME_CAM_START = (760, 250)            # จุดเริ่มลากกล้องตอนอยู่บ้าน (ไม่ทับปุ่ม)
 NEAR_LIST_BTN = (937, 345)             # ปุ่มรายการของใกล้ตัว (ขึ้นเมื่ออยู่ใกล้ของที่กดได้)
 MENU_NEXT = (708, 387)                 # ลูกศร > เลือกของชิ้นถัดไปในหน้าเมนูกล่อง
+TURN_K_FILE = os.path.join(DEBUG_DIR, "turn_k.json")   # iron1: อัตราหมุนกล้องที่เรียนรู้จากการเดินจริง
+FACE_MIN_DEG = 12                      # เป้าเบี่ยงน้อยกว่านี้ไม่ต้องหันจอ
 MINE_PT = (6370, 13437)                # กลางดงแร่ (ใช้เมื่อเริ่มรันจากที่บ้าน จะได้ไม่วนหาแร่ข้างบ้าน)
 HOME_WARP_PT = (6339, 13453)           # จุดที่หินวาร์ปพามา
 _HOME_TPL = {}
@@ -3457,7 +3460,7 @@ class RockLoop:
         if not self.search_pt or math.hypot(self.search_pt[0] - HOME_WARP_PT[0], self.search_pt[1] - HOME_WARP_PT[1]) < 20:
             self.search_pt = MINE_PT
         self._last_prog_t = time.time()
-        if not self.fast_walk(self.search_pt, 10, 10):
+        if not self.fast_walk(self.next_ore_pt(self.search_pt), 10, 10):
             self._return_home("ฝากแร่เสร็จ กลับจุดขุด", count=False)
         self._last_prog_t = time.time()
         return True
@@ -3493,13 +3496,80 @@ class RockLoop:
         self.dev.joystick(math.sin(self.wander_ang), -math.cos(self.wander_ang), EXPLORE_MS)
         nap(0.3)
 
+    # ---- iron1: เดินไปพิกัดแบบ "อ่านพิกัด -> หันจอไปทางเป้า -> เดิน -> รอเลขตามทัน -> เช็กซ้ำ"
+    def _wait_coord_still(self, still=0.8, cap=4.0):
+        """เลขพิกัดบนจอตามตัวจริงช้า: รอจนรูปตัวเลขไม่เปลี่ยนนาน still วินาที (เทียบภาพ ไม่ต้อง OCR) ไม่เกิน cap วินาที"""
+        def digits():
+            c = self.frame(guard=False, fast=True).crop(LAYOUT_ROI[_LAST_LAYOUT[0] or "C"]["coords"])
+            if c is None or not c.size:
+                return None
+            g = c.min(axis=2).astype(np.float32)             # ตัวเลขขาวบนพื้นเข้ม: ตัดเกณฑ์ตามความต่างของภาพเอง (ใช้ได้ทั้งกลางวัน/กลางคืน)
+            lo, hi = float(np.median(g)), float(np.percentile(g, 98))
+            return g > lo + 0.5 * (hi - lo)
+        t0 = time.time()
+        try:
+            prev, t_same = digits(), time.time()
+            while time.time() - t0 < cap:
+                nap(0.3)
+                cur = digits()
+                if prev is None or cur is None or cur.shape != prev.shape:
+                    return False
+                if float((cur ^ prev).sum()) > 0.10 * max(20.0, float(prev.sum())):     # เลขเปลี่ยน = ยังตามไม่ทัน
+                    t_same = time.time()
+                prev = cur
+                if time.time() - t_same >= still:
+                    return True
+        except Stop:
+            raise
+        except AreaOut:
+            raise
+        except Exception as e:
+            log(f"[เดิน] รอเลขพิกัดนิ่งพลาด {e!r}")
+        return False
+
+    def _turn_k(self, new=None):
+        """ตัวคูณระยะหมุนกล้อง (1.0 = CAM_SCAN_SHIFT ต่อ 60°) เรียนรู้จากทิศที่เดินได้จริง เก็บข้ามรอบรัน"""
+        if new is not None:
+            self._tk = max(0.6, min(1.7, new))
+            try:
+                with open(TURN_K_FILE, "w") as f:
+                    json.dump({"k": round(self._tk, 3)}, f)
+            except Exception:
+                pass
+        elif getattr(self, "_tk", None) is None:
+            try:
+                with open(TURN_K_FILE) as f:
+                    self._tk = max(0.6, min(1.7, float(json.load(f)["k"])))
+            except Exception:
+                self._tk = 1.0
+        return self._tk
+
+    def _face(self, d, f):
+        """หันจอไปทาง d (จำนวนเชิงซ้อนในพิกัดเกม) จากทิศหน้าจอปัจจุบัน f -> (ทิศหน้าจอใหม่โดยประมาณ, องศาที่หมุน: บวก=ซ้าย)"""
+        deg = math.degrees(cmath.phase(d / f))
+        if not self.cam.ok or abs(deg) < FACE_MIN_DEG:
+            return f, 0.0
+        ui(f"🎥 หันจอไปทางเป้า {'ซ้าย' if deg > 0 else 'ขวา'} {abs(deg):.0f}°")
+        px = abs(deg) / 60.0 * CAM_SCAN_SHIFT * self._turn_k()
+        (self.cam.turn_left_blind if deg > 0 else self.cam.turn_right_blind)(px)
+        nap(0.4)
+        return d / abs(d), deg
+
+    def _sidestep(self, side, n):
+        """ติดของ: ถอย -> เลี่ยงข้าง -> เดินผ่านไปข้างหน้า (เช็กเลือดทุกช่วง)"""
+        for dx, dy, ms in ((0, 1, 900), (side, 0, 1600 + 400 * n), (0, -1, 1800)):
+            self.dev.joystick(dx, dy, ms)
+            self.frame(guard=False, fast=True)
+
     def fast_walk(self, target, tol=7, max_steps=6):
-        """เดินไปพิกัดแบบเร็ว: อ่านพิกัดครั้งเดียวต่อก้าว (nav.goto อ่านหลายรอบ ~1 นาที/ก้าว)
-        ทิศขวาคำนวณจากทิศหน้า: ขวา = (fy, -fx) (วัดจากล็อกจริง 5 ครั้ง) จึงเดินทดสอบแค่ครั้งเดียว
-        ใช้เลขเชิงซ้อน: การเคลื่อนที่ = (หน้า - i*ขวา) * f  -> True ถึงแล้ว | False ไม่ถึง"""
+        """เดินไปพิกัด (อ่านพิกัด 1 ครั้งต่อก้าว)  -> True ถึงแล้ว | False ไม่ถึง
+        1) รอเลขพิกัดนิ่งแล้วอ่าน  2) ยังไม่รู้ทิศจอ: เดินหน้าสั้นๆ ดูว่าเลขเปลี่ยนไปทางไหน  3) หันจอไปทางเป้า
+        4) เดินตรงไป  5) หยุดรอเลขตามทัน เช็กซ้ำ แก้ทิศ/อัตราหมุนจากผลจริง  6) เลขแทบไม่ขยับ = ติดของ -> ถอย เลี่ยงข้าง
+        เลขเชิงซ้อน: f = ทิศที่หน้าจอหัน (พิกัดเกม), ซ้าย = f*i, ขวา = -f*i"""
         def rd():
+            self._wait_coord_still()
             for _ in range(3):
-                fr = self.frame(guard=False, fast=True)          # ผ่าน frame() = เช็กเลือด/ตีสวนระหว่างเดิน (เดิม grab ตรงๆ โดนมอนตีจนล้มไม่รู้ตัว)
+                fr = self.frame(guard=False, fast=True)          # ผ่าน frame() = เช็กเลือด/ตีสวนระหว่างเดิน
                 c = read_coords_once(fr)
                 self.frame(guard=False, fast=True)               # อ่านพิกัดนาน ~10 วิ: เช็กเลือดซ้ำทันทีหลังอ่าน
                 if c:
@@ -3508,7 +3578,7 @@ class RockLoop:
             return None
         tgt = complex(*target)
         pos = rd()
-        f, speed, stuck = None, 0.0025, 0
+        f, speed, known_speed, stuck, side = None, 0.003, False, 0, random.choice((-1, 1))
         for step in range(max_steps):
             if pos is None:
                 log("[เดินเร็ว] อ่านพิกัดไม่ได้")
@@ -3517,34 +3587,52 @@ class RockLoop:
             log(f"[เดินเร็ว] ก้าว {step + 1}: ({pos.real:.0f},{pos.imag:.0f}) -> ({tgt.real:.0f},{tgt.imag:.0f}) ห่าง {abs(d):.0f}")
             if abs(d) <= tol:
                 return True
+            turned = 0.0
             if f is None:
-                cmd, ms = complex(1, 0), 2200                    # เดินหน้าทดสอบเพื่อรู้ทิศ
+                cmd, ms = complex(1, 0), 2200                    # เดินหน้าสั้นๆ เพื่อรู้ทิศจอ
             else:
-                cmd = d / f
+                f, turned = self._face(d, f)
+                cmd = d / f                                      # เศษมุมที่เหลือ (หรือกล้องหมุนไม่ได้) ชดเชยด้วยจอย
                 cmd /= abs(cmd)
                 ms = int(min(4000, max(500, 0.9 * abs(d) / speed)))
-            if stuck:                                            # ติดของ: เบี่ยงข้างก่อน
-                cmd *= complex(0.3, 1.0 if stuck % 2 else -1.0)
-                cmd /= abs(cmd)
-                ms = 1500
             self.dev.joystick(-cmd.imag, -cmd.real, ms)
-            nap(1.2)                                             # เลขพิกัดบนจอตามช้า
+            nap(0.8)                                             # ให้เลขเริ่มตามก่อน แล้ว rd() รอจนนิ่ง
             new = rd()
             if new is None:
                 return False
             mv = new - pos
-            if abs(mv) < 2:
+            pos = new
+            if abs(mv) < 2 or (known_speed and abs(mv) < 0.35 * speed * ms):
                 stuck += 1
-                if stuck >= 3:
+                if stuck >= 4:
                     log("[เดินเร็ว] ติดสิ่งกีดขวาง เลิกเดิน")
                     return False
-            else:
-                stuck = 0
-                if abs(mv) >= 3:                                 # ปรับทิศ/ความเร็วจากที่เดินได้จริง
-                    f = (mv / cmd) / abs(mv)
-                    speed = min(0.006, max(0.0012, abs(mv) / ms))
-            pos = new
-        return abs(tgt - pos) <= tol * 1.5
+                if abs(tgt - pos) <= tol:
+                    continue
+                ui(f"🧱 เลขแทบไม่ขยับ ({abs(mv):.0f} หน่วย) = ติดของ → ถอยแล้วเลี่ยง{'ขวา' if side > 0 else 'ซ้าย'}")
+                self._sidestep(side, stuck - 1)
+                if stuck >= 2:
+                    side = -side                                 # เลี่ยงข้างเดิม 2 ครั้งไม่พ้น ลองอีกข้าง
+                nap(0.8)
+                pos = rd()
+                continue
+            stuck = 0
+            if abs(mv) >= 3:                                     # ปรับทิศ/ความเร็ว/อัตราหมุนจากที่เดินได้จริง
+                fm = (mv / cmd) / abs(mv)
+                if turned and abs(turned) >= 40 and abs(mv) >= 6:
+                    err = math.degrees(cmath.phase(fm / f))
+                    real = turned + err                          # องศาที่จอหมุนไปจริง
+                    if abs(err) <= 60 and real * turned > 0:
+                        self._turn_k(self._turn_k() * (0.5 + 0.5 * max(0.6, min(1.7, turned / real))))
+                    log(f"[เดินเร็ว] สั่งหัน {turned:+.0f}° ได้จริง ~{real:+.0f}° (ตัวคูณ {self._turn_k():.2f})")
+                f = fm
+                speed = min(0.006, max(0.0012, abs(mv) / ms))
+                known_speed = True
+        return pos is not None and abs(tgt - pos) <= tol * 1.5
+
+    def next_ore_pt(self, default):
+        """จุดที่จะเดินไปขุดต่อ (หลังฝากแร่/เริ่มจากบ้าน) บอทที่จำจุดแร่ได้จะเลือกจุดที่ยังมีแร่เหลือแทน"""
+        return default
 
     def _rocks_now(self):
         fr = self.frame()
@@ -4677,7 +4765,7 @@ class RockLoop:
             if r == 1 and self.search_pt and math.hypot(self.search_pt[0] - HOME_WARP_PT[0], self.search_pt[1] - HOME_WARP_PT[1]) < 20:
                 ui("🚶 เริ่มจากที่บ้าน → เดินไปดงแร่ก่อน")
                 self.search_pt = MINE_PT
-                self.fast_walk(MINE_PT, 10, 10)
+                self.fast_walk(self.next_ore_pt(MINE_PT), 10, 10)
             self._restore_tilt()
             self._pull_back()
             self.go_search()
