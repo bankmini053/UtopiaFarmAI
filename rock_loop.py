@@ -72,7 +72,8 @@ ANCHORS = {
     "hand_guess":    (867, 440),    # ปุ่มมือเก็บของ (วงกลมเหนือปุ่มวิ่ง ขึ้นเมื่อมีของให้เก็บ)
     "char_feet":     (605, 548),    # เท้าตัวละคร
     "char_head":     (605, 330),    # หัวตัวละคร (ตัวละครนอนยาวตามแนวตั้งในภาพแนวนอน เท้าล่าง หัวบน)
-    "camera_start":  (929, 360),    # จุดเริ่มลากกล้อง (เท่ากับที่ลากจริง)
+    "camera_start":  (760, 250),   # home4: เดิม (929,360) ใกล้บ้านมีปุ่มรายการของใกล้ตัวทับ กล้องไม่หมุน
+    #    # จุดเริ่มลากกล้อง (เท่ากับที่ลากจริง)
     "pickaxe_slot":  (370, 676),    # ช่องของที่ 1 = ที่ขุด (กดตอนขวานแดง = เปิดหน้าซ่อม)
     "repair_btn":    (605, 513),    # ปุ่ม Fix (ซ่อมเสร็จจะเปลี่ยนเป็น Equip Now ตำแหน่งเดิม)
     "warp_slot":     (799, 676),    # ช่องของที่ 7 = หินวาร์ปกลับบ้าน (กดตอนกระเป๋าเต็ม)
@@ -2831,6 +2832,7 @@ SELL_WORDS = ("sell", "sel", "ell")
 HOME_CAM_START = (760, 250)            # จุดเริ่มลากกล้องตอนอยู่บ้าน (ไม่ทับปุ่ม)
 NEAR_LIST_BTN = (937, 345)             # ปุ่มรายการของใกล้ตัว (ขึ้นเมื่ออยู่ใกล้ของที่กดได้)
 MENU_NEXT = (708, 387)                 # ลูกศร > เลือกของชิ้นถัดไปในหน้าเมนูกล่อง
+MINE_PT = (6370, 13437)                # กลางดงแร่ (ใช้เมื่อเริ่มรันจากที่บ้าน จะได้ไม่วนหาแร่ข้างบ้าน)
 HOME_WARP_PT = (6339, 13453)           # จุดที่หินวาร์ปพามา
 _HOME_TPL = {}
 
@@ -3452,7 +3454,10 @@ class RockLoop:
             return False
         ui("✅ ฝากแร่เสร็จ → กลับไปขุดต่อ")
         self.eat_if_hungry(force=True)
-        if not (self.search_pt and self.fast_walk(self.search_pt, 10, 9)):
+        if not self.search_pt or math.hypot(self.search_pt[0] - HOME_WARP_PT[0], self.search_pt[1] - HOME_WARP_PT[1]) < 20:
+            self.search_pt = MINE_PT
+        self._last_prog_t = time.time()
+        if not self.fast_walk(self.search_pt, 10, 10):
             self._return_home("ฝากแร่เสร็จ กลับจุดขุด", count=False)
         self._last_prog_t = time.time()
         return True
@@ -4669,6 +4674,10 @@ class RockLoop:
             ui(f"━━ รอบ {r} │ ตี {self.stats['ตีสำเร็จ']} │ เก็บ {self.stats['เก็บ']} │ บ้าน {self.stats['กลับบ้านสำเร็จ']} ━━")
             if getattr(self, "bag_full", False) or (bag_state(self.frame(guard=False, fast=True)) == "full" and self._bag_full_confirm()):
                 self.go_bag_box()
+            if r == 1 and self.search_pt and math.hypot(self.search_pt[0] - HOME_WARP_PT[0], self.search_pt[1] - HOME_WARP_PT[1]) < 20:
+                ui("🚶 เริ่มจากที่บ้าน → เดินไปดงแร่ก่อน")
+                self.search_pt = MINE_PT
+                self.fast_walk(MINE_PT, 10, 10)
             self._restore_tilt()
             self._pull_back()
             self.go_search()
