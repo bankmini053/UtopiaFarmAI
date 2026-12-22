@@ -3329,18 +3329,15 @@ class RockLoop:
     @staticmethod
     def _menu_is_sell(fr):
         """แถบชื่อบนสุดกลางจอ (0-32px) เป็น sell ไหม"""
-        x1, y1, x2, y2 = fr.box((520, 0, 700, 34))
-        g = cv2.resize(fr.img[y1:y2, x1:x2], None, fx=4, fy=4, interpolation=cv2.INTER_CUBIC)
-        h = cv2.cvtColor(g, cv2.COLOR_BGR2HSV)
-        gr = (h[..., 0] >= 40) & (h[..., 0] <= 85) & (h[..., 1] > 90) & (h[..., 2] > 110)
-        if pytesseract is None or gr.sum() < 200:
-            return False
-        try:
-            t = pytesseract.image_to_string(255 - gr.astype(np.uint8) * 255, config="--psm 7").strip().lower()
-        except Exception:
-            return False
-        log(f"[บ้าน] ชื่อในเมนู '{t}'")
-        return any(w in t for w in SELL_WORDS)
+        import copy
+        t = copy.copy(fr)
+        t.img = fr.img.copy()
+        t.img[int(36 * fr.sy):] = 0
+        t.img[:, :int(480 * fr.sx)] = 0
+        t.img[:, int(740 * fr.sx):] = 0
+        lab = find_sell_label(t)
+        log(f"[บ้าน] ชื่อบนสุดเป็น sell: {bool(lab)}")
+        return bool(lab)
 
     def deposit_home(self):
         """ถึงบ้านแล้ว: หมุนหาป้าย "sell" -> เดินเข้าใกล้ -> กดรูปมือ -> Open the box -> กดแร่ทีละช่อง
