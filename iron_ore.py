@@ -1,19 +1,18 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""rock_learn.py — บอทขุดแร่รุ่น "จำเอง" (ทดลอง)
+"""iron_ore.py — บอทแร่เหล็ก (Iron Mine)
 
-ใช้ระบบขุดแร่ทั้งหมดของ rock_loop.py (หาแร่ / เดินเข้าหา / ตี / เก็บ / วาปกลับบ้านตอนกระเป๋าเต็ม)
-แล้วเพิ่ม "ความจำ" ที่เก็บข้ามรอบรันไว้ใน debug/ore_memory.json:
+ระบบหา/เดิน/ตี/เก็บ/กลับบ้านฝากแร่ ใช้ของกลางใน rock_loop.py  ไฟล์นี้เก็บเฉพาะเรื่องของแร่เหล็ก:
+ไฟล์ข้อมูลทุกไฟล์ขึ้นต้นด้วยชื่อแร่ (ORE) บอทแร่ชนิดอื่นจึงไม่ปนกัน
 
-1. จำจุดแร่: ทุกครั้งที่เก็บแร่สำเร็จ บันทึกพิกัดที่ยืนตีไว้ (จุดใกล้กันรวมเป็นจุดเดียว)
-2. เรียนรู้เวลาเกิดใหม่: ตีจุดเดิมซ้ำได้ = แร่เกิดใหม่ภายในเวลานั้น -> ไม่กลับไปจุดที่เพิ่งตีจนกว่าจะครบเวลา
-3. หมุนรอบตัวแล้วไม่เจอแร่: แทนที่จะ "เดินสุ่ม" ให้เดินไปจุดแร่ที่จำไว้ (ใกล้ + เคยเจอบ่อย + ครบเวลาเกิดใหม่)
-   ไปแล้วไม่เจอ = หักคะแนนจุดนั้น (จุดที่ไม่เจอบ่อยจะถูกเลิกไปเอง)
-4. จดสถิติ: กี่วินาทีต่อแร่ 1 ก้อน, กระเป๋าเต็มใช้กี่นาที -> debug/learn_stats.json + debug/learn_compare.csv
-   ไว้เทียบกับบอทเดิม (rock_loop.py)
+1. จำจุดแร่: เก็บแร่สำเร็จ -> บันทึกพิกัดที่ยืนตี และจำด้วยว่า "ตรงนั้นยังเห็นแร่เหลืออีกกี่ก้อน"
+2. จุดที่ยังมีแร่เหลือ: หาแร่ไม่เจอ หรือกลับจากฝากแร่ที่บ้าน -> เดินกลับไปจุดนั้นก่อน
+3. เรียนรู้เวลาเกิดใหม่: จุดที่ตีหมดแล้ว จะกลับไปเมื่อครบเวลา / ไปแล้วไม่เจอ = หักคะแนน
+4. จดสถิติ: วินาทีต่อก้อน, กระเป๋าเต็มใช้กี่นาที
 
-รัน:   python rock_learn.py run --no-countdown --pos 6381,13446
-หยุด:  python rock_learn.py stop     (หรือ python rock_loop.py stop ก็ได้ ใช้ไฟล์ STOP เดียวกัน)
+ข้อมูล: debug/iron_spots.json, debug/iron_stats.json, debug/iron_runs.csv
+รัน:   python iron_ore.py run --no-countdown --pos 6381,13446
+หยุด:  python iron_ore.py stop
 """
 import json
 import math
@@ -23,9 +22,14 @@ import time
 
 import rock_loop as R
 
-MEM_FILE = os.path.join(R.DEBUG_DIR, "ore_memory.json")
-STATS_FILE = os.path.join(R.DEBUG_DIR, "learn_stats.json")
-COMPARE_FILE = os.path.join(R.DEBUG_DIR, "learn_compare.csv")
+ORE = "iron"              # ชื่อแร่: ใช้นำหน้าไฟล์ข้อมูล
+MEM_FILE = os.path.join(R.DEBUG_DIR, f"{ORE}_spots.json")
+STATS_FILE = os.path.join(R.DEBUG_DIR, f"{ORE}_stats.json")
+COMPARE_FILE = os.path.join(R.DEBUG_DIR, f"{ORE}_runs.csv")
+OLD_FILES = {"ore_memory.json": MEM_FILE, "learn_stats.json": STATS_FILE, "learn_compare.csv": COMPARE_FILE}   # ชื่อเดิม: ย้ายมาใช้ต่อ
+
+LEFT_KEEP = 1800.0        # จำว่า "ยังมีแร่เหลือ" ไว้นานเท่านี้ (วินาที) เก่ากว่านี้ถือว่าไม่แน่ใจ
+LEFT_BONUS = 3.0          # คะแนนพิเศษของจุดที่ยังมีแร่เหลือ
 
 SPOT_MERGE = 6.0          # จุดที่ห่างกันไม่เกินนี้ (หน่วยพิกัด) = จุดแร่เดียวกัน
 RESPAWN_DEFAULT = 300.0   # ยังไม่รู้เวลาเกิดใหม่: เดาไว้ 5 นาที
@@ -44,6 +48,17 @@ def _now():
     return time.time()
 
 
+def _move_old_files():
+    """ข้อมูลที่บอทรุ่นก่อน (rock_learn.py) จำไว้ -> ย้ายมาเป็นชื่อใหม่ ไม่ต้องเริ่มจำใหม่"""
+    for old, new in OLD_FILES.items():
+        p = os.path.join(R.DEBUG_DIR, old)
+        try:
+            if os.path.exists(p) and not os.path.exists(new):
+                os.replace(p, new)
+        except Exception as e:
+            R.log(f"[จำจุด] ย้ายไฟล์ {old} ไม่ได้ {e}")
+
+
 class Memory:
     def __init__(self, path=MEM_FILE):
         self.path = path
@@ -60,7 +75,7 @@ class Memory:
         except FileNotFoundError:
             pass
         except Exception as e:
-            R.log(f"[เรียนรู้] อ่านความจำไม่ได้ ({e}) เริ่มใหม่")
+            R.log(f"[จำจุด] อ่านความจำไม่ได้ ({e}) เริ่มใหม่")
 
     def save(self):
         try:
@@ -70,7 +85,7 @@ class Memory:
                 json.dump({"spots": self.spots, "respawn": self.respawn[-50:]}, f, ensure_ascii=False, indent=1)
             os.replace(tmp, self.path)
         except Exception as e:
-            R.log(f"[เรียนรู้] บันทึกความจำไม่ได้ {e}")
+            R.log(f"[จำจุด] บันทึกความจำไม่ได้ {e}")
 
     def respawn_wait(self):
         """เวลาที่ต้องรอก่อนกลับไปจุดที่เพิ่งตี: ค่าต่ำสุดที่เคยเห็นแร่เกิดใหม่ (เผื่อ 10%)"""
@@ -87,8 +102,28 @@ class Memory:
                 best, bd = s, d
         return best
 
-    def mined(self, pos):
-        """เก็บแร่สำเร็จที่ pos -> (spot, ช่วงเวลาเกิดใหม่ที่วัดได้ หรือ None)"""
+    def has_left(self, s):
+        """จุดนี้ยังมีแร่เหลือ (เห็นตอนออกมา และยังไม่นานเกินไป)"""
+        return s.get("left", 0) > 0 and _now() - s.get("left_t", 0.0) < LEFT_KEEP
+
+    def empty_here(self, pos):
+        """หมุนหารอบตัวที่ pos แล้วไม่เห็นแร่ -> จุดแถวนี้ไม่เหลือแร่แล้ว"""
+        ch = False
+        for s in self.spots:
+            if s.get("left", 0) > 0 and math.hypot(s["x"] - pos[0], s["y"] - pos[1]) < GO_MIN_DIST:
+                s["left"], ch = 0, True
+        if ch:
+            self.save()
+
+    def pick_left(self, pos, ok_area, min_dist=0.0, max_dist=1e9):
+        """จุดที่ยังมีแร่เหลือ ใกล้ pos ที่สุด หรือ None"""
+        c = [(math.hypot(s["x"] - pos[0], s["y"] - pos[1]), i) for i, s in enumerate(self.spots)
+             if self.has_left(s) and ok_area((s["x"], s["y"]))]
+        c = [q for q in c if min_dist <= q[0] <= max_dist]
+        return self.spots[min(c)[1]] if c else None
+
+    def mined(self, pos, left=0):
+        """เก็บแร่สำเร็จที่ pos และยังเห็นแร่เหลือ left ก้อน -> (spot, ช่วงเวลาเกิดใหม่ที่วัดได้ หรือ None)"""
         t = _now()
         s = self.nearest(pos)
         gap = None
@@ -98,7 +133,7 @@ class Memory:
         else:
             if s.get("last"):
                 gap = t - s["last"]
-                if 150.0 <= gap <= 3600.0:                # สั้นกว่านี้ = น่าจะเป็นแร่ก้อนข้างกันในจุดเดียวกัน ไม่ใช่เกิดใหม่                 # ตีจุดเดิมซ้ำ = แร่เกิดใหม่ภายใน gap วินาที
+                if 150.0 <= gap <= 3600.0 and not s.get("left", 0):                # สั้นกว่านี้ = น่าจะเป็นแร่ก้อนข้างกันในจุดเดียวกัน ไม่ใช่เกิดใหม่ (รอบก่อนยังมีแร่เหลือก็ไม่นับ)
                     self.respawn.append(round(gap, 1))
                 else:
                     gap = None
@@ -108,6 +143,7 @@ class Memory:
         s["hits"] += 1
         s["miss"] = max(0, s.get("miss", 0) - 1)          # เจออีกครั้ง ลดโทษ
         s["last"] = t
+        s["left"], s["left_t"] = int(left), t
         self.save()
         return s, gap
 
@@ -121,28 +157,30 @@ class Memory:
         for s in self.spots:
             if self.score(s) <= FORGET_SCORE:
                 continue
-            if t - s.get("last", 0.0) < wait or t < s.get("rest", 0.0):
+            left = self.has_left(s)
+            if not left and (t - s.get("last", 0.0) < wait or t < s.get("rest", 0.0)):
                 continue
             d = math.hypot(s["x"] - pos[0], s["y"] - pos[1])
             if d < GO_MIN_DIST or d > GO_MAX_DIST:
                 continue
             if home and not ok_area((s["x"], s["y"])):
                 continue
-            v = (self.score(s) + 0.5) / (1.0 + d / 20.0)
+            v = (self.score(s) + 0.5 + (LEFT_BONUS if left else 0.0)) / (1.0 + d / 20.0)
             if v > 0 and (bv is None or v > bv):
                 best, bv = s, v
         return best
 
 
-class LearnLoop(R.RockLoop):
+class IronOre(R.RockLoop):
     def __init__(self, *a, **kw):
         super().__init__(*a, **kw)
+        _move_old_files()
         self.mem = Memory()
         self._visit = None              # จุดที่กำลังเดินไปหา (ไว้ให้คะแนน)
         self._t0 = _now()
         self._collect_ts = []
         self._last_c_t = self._t0
-        R.ui(f"🧠 โหมดจำเอง: จำจุดแร่ไว้ {len(self.mem.spots)} จุด | เวลาเกิดใหม่ ~{self.mem.respawn_wait() / 60:.1f} นาที")
+        R.ui(f"🧠 บอทแร่เหล็ก: จำจุดแร่ไว้ {len(self.mem.spots)} จุด (ยังมีแร่เหลือ {sum(map(self.mem.has_left, self.mem.spots))}) | เวลาเกิดใหม่ ~{self.mem.respawn_wait() / 60:.1f} นาที")
 
     # ----------------------------------------------------------------- ตำแหน่งปัจจุบัน
     def _pos_now(self):
@@ -170,11 +208,34 @@ class LearnLoop(R.RockLoop):
         if got:
             try:
                 self._remember()
-            except R.Stop:
+            except (R.Stop, R.AreaOut):
                 raise
             except Exception as e:
-                R.log(f"[เรียนรู้] จำจุดพลาด {e!r}")
+                R.log(f"[จำจุด] จำจุดพลาด {e!r}")
         return got
+
+    def _ore_left(self):
+        """เก็บก้อนนี้แล้วยังเห็นแร่ก้อนอื่นในจออีกกี่ก้อน (ต้องเห็นตรงกัน 2 ภาพ กันเห็นผิด)"""
+        try:
+            a = self._rocks_now()
+            if not a:
+                return 0
+            b = self._rocks_now()
+            return sum(any(math.hypot(r["base"][0] - q["base"][0], r["base"][1] - q["base"][1]) < 60 for q in b) for r in a)
+        except (R.Stop, R.AreaOut):
+            raise
+        except Exception as e:
+            R.log(f"[จำจุด] นับแร่ที่เหลือพลาด {e!r}")
+            return 0
+
+    def next_ore_pt(self, default):
+        """กลับจากบ้าน: ไปจุดที่ยังมีแร่เหลือก่อน ไม่มีก็ไปจุดปกติ"""
+        s = self.mem.pick_left(R.HOME_WARP_PT, self._ok_area)
+        if s is None:
+            return default
+        R.ui(f"🧠 ไปจุดที่ยังมีแร่เหลือ {s['x']},{s['y']} (เห็นอีก {s['left']} ก้อน)")
+        self._visit = s
+        return s["x"], s["y"]
 
     def _remember(self):
         t = _now()
@@ -184,8 +245,9 @@ class LearnLoop(R.RockLoop):
         pos = self._pos_now()
         msg = ""
         if pos:
-            s, gap = self.mem.mined(pos)
-            msg = f" | จุด {s['x']},{s['y']} ตีได้ {s['hits']} ครั้ง"
+            left = self._ore_left()
+            s, gap = self.mem.mined(pos, left)
+            msg = f" | จุด {s['x']},{s['y']} ตีได้ {s['hits']} ครั้ง" + (f" ยังเห็นแร่อีก {left} ก้อน" if left else "")
             if gap:
                 msg += f" (เกิดใหม่ภายใน {gap / 60:.1f} นาที)"
             if self._visit is not None and math.hypot(self._visit["x"] - pos[0], self._visit["y"] - pos[1]) <= 15:
@@ -200,7 +262,7 @@ class LearnLoop(R.RockLoop):
     def _save_stats(self, end=None):
         n = len(self._collect_ts)
         el = _now() - self._t0
-        d = {"mode": "learn", "start": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(self._t0)),
+        d = {"mode": ORE, "start": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(self._t0)),
              "collected": n, "minutes": round(el / 60.0, 1),
              "sec_per_ore": round(el / n, 1) if n else None,
              "spots": len(self.mem.spots), "respawn_wait_s": round(self.mem.respawn_wait()),
@@ -216,23 +278,28 @@ class LearnLoop(R.RockLoop):
     def explore(self):
         if self._visit is not None:                         # ไปจุดที่จำแล้วหมุนหาไม่เจอ = จุดนี้ยังไม่เกิด/ไม่มีแร่
             self._visit["miss"] = self._visit.get("miss", 0) + 1
+            self._visit["left"] = 0
             self._visit["rest"] = _now() + self.mem.respawn_wait() * 0.5      # พักจุดนี้ครึ่งรอบเวลาเกิดใหม่ (ไม่แตะเวลาตีจริง)
             self.mem.save()
-            R.log(f"[เรียนรู้] ไปจุด {self._visit['x']},{self._visit['y']} แล้วไม่เจอ (พลาด {self._visit['miss']})")
+            R.log(f"[จำจุด] ไปจุด {self._visit['x']},{self._visit['y']} แล้วไม่เจอ (พลาด {self._visit['miss']})")
             self._visit = None
         k = len(self._collect_ts)
         self._miss_n = getattr(self, "_miss_n", 0) + 1 if getattr(self, "_miss_k", None) == k else 1
         self._miss_k = k
-        if self._miss_n <= WALK_AFTER_MISS:
+        if self._miss_n <= WALK_AFTER_MISS and not any(map(self.mem.has_left, self.mem.spots)):      # มีจุดที่แร่ยังเหลือ: ไม่ต้องเดินสุ่มก่อน
             return super().explore()
         if not MEMORY_WALK or _now() < getattr(self, "_walk_off_until", 0.0):      # เดินตามพิกัดเพิ่งล้มเหลว: พัก 5 นาที ใช้เดินสุ่มไปก่อน
             return super().explore()
         pos = self._pos_now()
-        s = self.mem.pick(pos, self.search_pt, self._ok_area) if pos else None
+        if pos:
+            self.mem.empty_here(pos)
+        s = None
+        if pos:
+            s = self.mem.pick_left(pos, self._ok_area, GO_MIN_DIST, GO_MAX_DIST) or self.mem.pick(pos, self.search_pt, self._ok_area)
         if s is None:
             return super().explore()
         d = math.hypot(s["x"] - pos[0], s["y"] - pos[1])
-        R.ui(f"🧠 ไม่เจอแร่ → เดินไปจุดที่เคยเจอ {s['x']},{s['y']} (ห่าง {d:.0f}, เคยตีได้ {s['hits']})")
+        R.ui(f"🧠 ไม่เจอแร่ → เดินไปจุดที่{'ยังมีแร่เหลือ' if self.mem.has_left(s) else 'เคยเจอ'} {s['x']},{s['y']} (ห่าง {d:.0f}, เคยตีได้ {s['hits']})")
         self._visit = s
         try:
             ok = self.fast_walk((s["x"], s["y"]), GO_TOL, GO_MAX_STEPS)
@@ -241,10 +308,10 @@ class LearnLoop(R.RockLoop):
         except R.AreaOut:
             raise
         except Exception as e:
-            R.log(f"[เรียนรู้] เดินไปจุดพลาด {e!r}")
+            R.log(f"[จำจุด] เดินไปจุดพลาด {e!r}")
             ok = False
         if not ok:
-            R.log("[เรียนรู้] เดินไปจุดไม่ถึง -> เดินสุ่มแทน (พักการเดินตามความจำ 1 นาที)")
+            R.log("[จำจุด] เดินไปจุดไม่ถึง -> เดินสุ่มแทน (พักการเดินตามความจำ 1 นาที)")
             self._walk_off_until = _now() + 60.0
             self._visit = None
             super().explore()
@@ -257,14 +324,14 @@ class LearnLoop(R.RockLoop):
             with open(COMPARE_FILE, "a", encoding="utf-8") as f:
                 if new:
                     f.write("mode,start,collected,minutes,sec_per_ore,spots\n")
-                f.write(f"learn,{d['start']},{d['collected']},{d['minutes']},{d['sec_per_ore']},{d['spots']}\n")
+                f.write(f"{ORE},{d['start']},{d['collected']},{d['minutes']},{d['sec_per_ore']},{d['spots']}\n")
         except Exception:
             pass
         R.ui(f"🧠 กระเป๋าเต็ม: เก็บ {d['collected']} ก้อน ใช้ {d['minutes']} นาที (เฉลี่ย {d['sec_per_ore']} วิ/ก้อน)")
         return super().go_bag_box(*a, **kw)
 
 
-R.RockLoop = LearnLoop          # main() ของ rock_loop สร้างบอทจากชื่อนี้ -> ได้รุ่นจำเองแทน
+R.RockLoop = IronOre          # main() ของ rock_loop สร้างบอทจากชื่อนี้ -> ได้บอทแร่เหล็กแทน
 
 if __name__ == "__main__":
     sys.exit(R.main())
