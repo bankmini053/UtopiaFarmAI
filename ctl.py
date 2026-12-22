@@ -65,6 +65,14 @@ BOTS = {
         "allowed": {"--max-rounds": r"\d{1,4}", "--pos": r"\d{3,6},\d{3,6}", "--period": r"day|dawn|night",
                     "--collect-delay": NUM, "--pick-wait": NUM, "--no-slot1": None, "--dry": None},
     },
+    "learn": {                                               # รุ่นทดลอง "จำเอง": ระบบขุดแร่เดิม + จำจุดแร่/เวลาเกิดใหม่
+        "cmd": [PY, "rock_learn.py", "run", "--no-countdown"],
+        "log": os.path.join("debug", "bot.log"),
+        "group": "game",
+        "soft_stop": [PY, "rock_loop.py", "stop"],
+        "allowed": {"--max-rounds": r"\d{1,4}", "--pos": r"\d{3,6},\d{3,6}", "--period": r"day|dawn|night",
+                    "--collect-delay": NUM, "--pick-wait": NUM, "--no-slot1": None, "--dry": None},
+    },
     "fish": {
         "cmd": [PY, "boyfp.py"],
         "log": "boyfp.log",
