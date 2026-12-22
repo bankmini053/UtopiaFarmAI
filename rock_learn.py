@@ -30,11 +30,12 @@ COMPARE_FILE = os.path.join(R.DEBUG_DIR, "learn_compare.csv")
 SPOT_MERGE = 6.0          # จุดที่ห่างกันไม่เกินนี้ (หน่วยพิกัด) = จุดแร่เดียวกัน
 RESPAWN_DEFAULT = 300.0   # ยังไม่รู้เวลาเกิดใหม่: เดาไว้ 5 นาที
 RESPAWN_MIN, RESPAWN_MAX = 60.0, 1200.0
-MEMORY_WALK = False       # ทดสอบแล้ว: เดินตามพิกัดอ่าน OCR ทุกก้าว ~1 นาที/ก้าว ช้ากว่าเดินสุ่มมาก -> ปิดไว้จนกว่าจะมีวิธีเดินที่เร็วกว่า (ยังจำจุด/จดสถิติอยู่)
-GO_MIN_DIST = 8.0         # จุดที่ใกล้กว่านี้ = ยืนอยู่แถวนั้นแล้ว (หมุนหาไปแล้ว) ไม่ต้องเดินไป
-GO_MAX_DIST = 40.0        # ไกลกว่านี้ไม่เดินไป (เดินตามพิกัดช้า: อ่านพิกัดทุกก้าว)
+MEMORY_WALK = True        # ใช้ fast_walk (อ่านพิกัด 1 ครั้ง/ก้าว) แทน nav.goto ที่ช้า ~1 นาที/ก้าว
+WALK_AFTER_MISS = 1       # หมุนหา+เดินสุ่มไม่เจอกี่ครั้งก่อน ค่อยเดินไปจุดที่จำไว้
+GO_MIN_DIST = 12.0         # จุดที่ใกล้กว่านี้ = ยืนอยู่แถวนั้นแล้ว (หมุนหาไปแล้ว) ไม่ต้องเดินไป
+GO_MAX_DIST = 60.0        # ไกลกว่านี้ไม่เดินไป (เดินตามพิกัดช้า: อ่านพิกัดทุกก้าว)
 GO_TOL = 7                # ถึงจุดเมื่อห่างไม่เกินนี้
-GO_MAX_STEPS = 4
+GO_MAX_STEPS = 7
 MISS_PENALTY = 0.6        # ไปแล้วไม่เจอ หักคะแนนเท่านี้ต่อครั้ง
 FORGET_SCORE = -2.0       # คะแนนต่ำกว่านี้ = เลิกไปจุดนี้
 
@@ -219,6 +220,11 @@ class LearnLoop(R.RockLoop):
             self.mem.save()
             R.log(f"[เรียนรู้] ไปจุด {self._visit['x']},{self._visit['y']} แล้วไม่เจอ (พลาด {self._visit['miss']})")
             self._visit = None
+        k = len(self._collect_ts)
+        self._miss_n = getattr(self, "_miss_n", 0) + 1 if getattr(self, "_miss_k", None) == k else 1
+        self._miss_k = k
+        if self._miss_n <= WALK_AFTER_MISS:
+            return super().explore()
         if not MEMORY_WALK or _now() < getattr(self, "_walk_off_until", 0.0):      # เดินตามพิกัดเพิ่งล้มเหลว: พัก 5 นาที ใช้เดินสุ่มไปก่อน
             return super().explore()
         pos = self._pos_now()
@@ -228,9 +234,8 @@ class LearnLoop(R.RockLoop):
         d = math.hypot(s["x"] - pos[0], s["y"] - pos[1])
         R.ui(f"🧠 ไม่เจอแร่ → เดินไปจุดที่เคยเจอ {s['x']},{s['y']} (ห่าง {d:.0f}, เคยตีได้ {s['hits']})")
         self._visit = s
-        self.nav.M = None                                   # กล้องหมุนไปแล้ว ทิศจอย<->พิกัดเปลี่ยน: ให้เรียนรู้ทิศใหม่
         try:
-            ok = self.nav.goto((s["x"], s["y"]), GO_TOL, "จุดแร่ที่จำไว้", max_steps=GO_MAX_STEPS)
+            ok = self.fast_walk((s["x"], s["y"]), GO_TOL, GO_MAX_STEPS)
         except R.Stop:
             raise
         except R.AreaOut:
@@ -239,8 +244,8 @@ class LearnLoop(R.RockLoop):
             R.log(f"[เรียนรู้] เดินไปจุดพลาด {e!r}")
             ok = False
         if not ok:
-            R.log("[เรียนรู้] เดินไปจุดไม่ถึง -> เดินสุ่มแทน (พักการเดินตามความจำ 5 นาที)")
-            self._walk_off_until = _now() + 300.0
+            R.log("[เรียนรู้] เดินไปจุดไม่ถึง -> เดินสุ่มแทน (พักการเดินตามความจำ 1 นาที)")
+            self._walk_off_until = _now() + 60.0
             self._visit = None
             super().explore()
 
