@@ -3326,7 +3326,9 @@ class RockLoop:
         ใช้เลขเชิงซ้อน: การเคลื่อนที่ = (หน้า - i*ขวา) * f  -> True ถึงแล้ว | False ไม่ถึง"""
         def rd():
             for _ in range(3):
-                c = read_coords_once(self.dev.grab())
+                fr = self.frame(guard=False, fast=True)          # ผ่าน frame() = เช็กเลือด/ตีสวนระหว่างเดิน (เดิม grab ตรงๆ โดนมอนตีจนล้มไม่รู้ตัว)
+                c = read_coords_once(fr)
+                self.frame(guard=False, fast=True)               # อ่านพิกัดนาน ~10 วิ: เช็กเลือดซ้ำทันทีหลังอ่าน
                 if c:
                     return complex(*c)
                 nap(0.4)
