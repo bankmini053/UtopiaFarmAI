@@ -31,9 +31,9 @@ SPOT_MERGE = 6.0          # จุดที่ห่างกันไม่เ�
 RESPAWN_DEFAULT = 300.0   # ยังไม่รู้เวลาเกิดใหม่: เดาไว้ 5 นาที
 RESPAWN_MIN, RESPAWN_MAX = 60.0, 1200.0
 GO_MIN_DIST = 8.0         # จุดที่ใกล้กว่านี้ = ยืนอยู่แถวนั้นแล้ว (หมุนหาไปแล้ว) ไม่ต้องเดินไป
-GO_MAX_DIST = 60.0        # ไกลกว่านี้ไม่เดินไป (เดินตามพิกัดช้า: อ่านพิกัดทุกก้าว)
+GO_MAX_DIST = 40.0        # ไกลกว่านี้ไม่เดินไป (เดินตามพิกัดช้า: อ่านพิกัดทุกก้าว)
 GO_TOL = 7                # ถึงจุดเมื่อห่างไม่เกินนี้
-GO_MAX_STEPS = 6
+GO_MAX_STEPS = 4
 MISS_PENALTY = 0.6        # ไปแล้วไม่เจอ หักคะแนนเท่านี้ต่อครั้ง
 FORGET_SCORE = -2.0       # คะแนนต่ำกว่านี้ = เลิกไปจุดนี้
 
@@ -218,6 +218,8 @@ class LearnLoop(R.RockLoop):
             self.mem.save()
             R.log(f"[เรียนรู้] ไปจุด {self._visit['x']},{self._visit['y']} แล้วไม่เจอ (พลาด {self._visit['miss']})")
             self._visit = None
+        if _now() < getattr(self, "_walk_off_until", 0.0):      # เดินตามพิกัดเพิ่งล้มเหลว: พัก 5 นาที ใช้เดินสุ่มไปก่อน
+            return super().explore()
         pos = self._pos_now()
         s = self.mem.pick(pos, self.search_pt, self._ok_area) if pos else None
         if s is None:
@@ -236,7 +238,9 @@ class LearnLoop(R.RockLoop):
             R.log(f"[เรียนรู้] เดินไปจุดพลาด {e!r}")
             ok = False
         if not ok:
-            R.log("[เรียนรู้] เดินไปจุดไม่ถึง -> เดินสุ่มแทน")
+            R.log("[เรียนรู้] เดินไปจุดไม่ถึง -> เดินสุ่มแทน (พักการเดินตามความจำ 5 นาที)")
+            self._walk_off_until = _now() + 300.0
+            self._visit = None
             super().explore()
 
     # ----------------------------------------------------------------- จบรอบรัน -> จดผลเทียบ

@@ -213,6 +213,9 @@ NAME_TILT_PX = 140            # ระยะลากก้มกล้อง (p
 SKY_HI = 0.40                 # fix84: ท้องฟ้าในครึ่งบนของภาพเกินนี้ = กล้องเงยสูงเกิน (เห็นแร่/เดินยาก) -> ก้มลง (วัดได้เฉพาะตอนฟ้าสว่าง)
 LEVEL_STEP_PX = 100           # fix84: ก้มทีละกี่ px ตอนปรับมุมกล้อง
 LEVEL_MAX_STEPS = 3
+PITCH_RESET = True            # fix87: เริ่มรอบหาแร่ทุกครั้ง ตั้งมุมก้มใหม่ให้เท่าเดิม (กล้องก้มลงสุดแล้วเห็นแค่พื้นรอบเท้า = "หาแร่ไม่เจอ")
+PITCH_FLOOR_PX = 450          # ลากก้มให้สุดก่อน (เกินขีดจำกัดได้ เกมหยุดที่ก้มสุดเอง) = จุดอ้างอิงที่รู้แน่นอน
+PITCH_STD_UP = 280            # จากก้มสุด เงยขึ้นเท่านี้ = มุมมาตรฐาน (เห็นพื้นไกลออกไป)
 BAR_LOST_RETRY = 3            # แถบเป้าหายตอนเลือดยังเหลือเยอะ: ตีต่ออีกกี่ครั้งก่อนสรุปว่าหลุดเป้า
 LOST_NEAR_PIX = 3500          # หินหายตอนเข้าใกล้: ต้องมีสีหินรอบตัวอย่างน้อยเท่านี้ถึงนับว่า 'หินบังกล้อง' (ไม่งั้น = เห็นผิด)
 HIT_BAR_WAIT = 2.5            # ตีแล้วรอแถบเลือดขึ้นได้นานสุดกี่วินาที (เกม RPG/เน็ตช้า มีดีเลย์)
@@ -2365,6 +2368,44 @@ class Camera:
             sign = -sign
         return 0
 
+    def reset_pitch(self):
+        """fix87: กล้องค่อยๆ ก้มลงสุด (เกม/การก้มหาแร่) จนมองเห็นแค่พื้นรอบตัว แร่ที่อยู่ห่างออกไปไม่อยู่ในภาพ
+        -> ลากก้มให้สุดก่อน (จุดอ้างอิงแน่นอน) แล้วเงยขึ้นระยะคงที่ ได้มุมเดิมทุกรอบ ไม่ว่าก่อนหน้านี้กล้องอยู่มุมไหน"""
+        if not getattr(self, "ok", False) or not PITCH_RESET:
+            return False
+        sign = getattr(self, "pitch_sign", None)
+        if not sign:                                    # ยังไม่รู้ว่าลากทางไหนคือก้ม: ให้ tilt_down วัดก่อน
+            try:
+                d0 = self.tilt_down()
+            except Exception:
+                d0 = 0
+            sign = getattr(self, "pitch_sign", None)
+            if not sign:
+                if d0:
+                    self.tilt_restore(d0)
+                return False
+        pa = "y" if self.axis == "x" else "x"
+        left = PITCH_FLOOR_PX
+        while left > 0:
+            step = min(220, left)
+            self._drag_axis(sign * step, pa)
+            left -= step
+            nap(0.15)
+        nap(0.3)
+        up = PITCH_STD_UP
+        while up > 0:
+            step = min(140, up)
+            self._drag_axis(-sign * step, pa)
+            up -= step
+            nap(0.15)
+        nap(0.35)
+        try:
+            sky = self._sky_frac(self._snap())
+            log(f"[กล้อง] ตั้งมุมใหม่: ก้มสุดแล้วเงย {PITCH_STD_UP}px -> ฟ้า {sky:.2f}")
+        except Exception:
+            pass
+        return True
+
     def level_pitch(self):
         """fix84: กล้องเงยสูงเกิน (เกมเด้งมุมเองตอนตี/ชนของ) เห็นแร่ยาก เดินยาก -> ก้มลงทีละนิดจนท้องฟ้าไม่เกิน SKY_HI
         วัดจากสัดส่วนท้องฟ้า ทำได้เฉพาะตอนฟ้าสว่าง (มืด/เช้ามืดวัดไม่ได้ = ไม่ทำอะไร) -> คืนจำนวน px ที่ก้มไป"""
@@ -3234,6 +3275,7 @@ class RockLoop:
                     except Exception as e:
                         log(f"[กล้อง] คืนกล้องค้างพลาด {e}")
                 try:
+                    self.cam.reset_pitch()                     # fix87: ก้มสุดแล้วเงยระยะคงที่ = มุมเดิมทุกรอบ
                     self.cam.level_pitch()
                 except Exception as e:
                     log(f"[กล้อง] ปรับมุมพลาด {e}")
