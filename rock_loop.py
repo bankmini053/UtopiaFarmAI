@@ -2755,6 +2755,7 @@ def k_report(bot, rnd, rock):
 
 
 # --- ฝากแร่เข้ากล่อง "sell" ที่บ้าน หลังวาร์ปกลับ (กระเป๋าเต็ม) แล้วกลับไปขุดต่อ -----------------
+EXPLORE_MS = 2000                      # เดินสุ่มหาแร่ก้าวละกี่ ms (เดิม 800 = แค่ ~2 หน่วย วนอยู่ที่เดิม)
 HOME_DEPOSIT = True
 HOME_ICON_DIR = os.path.join(BASE_DIR, "icons", "home")
 DEPOSIT_ORES = ("ore_copper", "ore_stone", "ore_crystal", "ore_coal")    # แร่ที่ย้ายเข้ากล่อง (ผู้ใช้วงไว้)
@@ -3283,7 +3284,8 @@ class RockLoop:
             return False
         ui("✅ ฝากแร่เสร็จ → กลับไปขุดต่อ")
         self.eat_if_hungry(force=True)
-        self._return_home("ฝากแร่เสร็จ กลับจุดขุด", count=False)
+        if not (self.search_pt and self.fast_walk(self.search_pt, 10, 9)):
+            self._return_home("ฝากแร่เสร็จ กลับจุดขุด", count=False)
         self._last_prog_t = time.time()
         return True
 
@@ -3315,8 +3317,59 @@ class RockLoop:
             self.wander_ang = random.uniform(-math.pi * 0.8, math.pi * 0.8)
             self.wander_left = random.randint(2, 3)
         self.wander_left -= 1
-        self.dev.joystick(math.sin(self.wander_ang), -math.cos(self.wander_ang), 800)
+        self.dev.joystick(math.sin(self.wander_ang), -math.cos(self.wander_ang), EXPLORE_MS)
         nap(0.3)
+
+    def fast_walk(self, target, tol=7, max_steps=6):
+        """เดินไปพิกัดแบบเร็ว: อ่านพิกัดครั้งเดียวต่อก้าว (nav.goto อ่านหลายรอบ ~1 นาที/ก้าว)
+        ทิศขวาคำนวณจากทิศหน้า: ขวา = (fy, -fx) (วัดจากล็อกจริง 5 ครั้ง) จึงเดินทดสอบแค่ครั้งเดียว
+        ใช้เลขเชิงซ้อน: การเคลื่อนที่ = (หน้า - i*ขวา) * f  -> True ถึงแล้ว | False ไม่ถึง"""
+        def rd():
+            for _ in range(3):
+                c = read_coords_once(self.dev.grab())
+                if c:
+                    return complex(*c)
+                nap(0.4)
+            return None
+        tgt = complex(*target)
+        pos = rd()
+        f, speed, stuck = None, 0.0025, 0
+        for step in range(max_steps):
+            if pos is None:
+                log("[เดินเร็ว] อ่านพิกัดไม่ได้")
+                return False
+            d = tgt - pos
+            log(f"[เดินเร็ว] ก้าว {step + 1}: ({pos.real:.0f},{pos.imag:.0f}) -> ({tgt.real:.0f},{tgt.imag:.0f}) ห่าง {abs(d):.0f}")
+            if abs(d) <= tol:
+                return True
+            if f is None:
+                cmd, ms = complex(1, 0), 2200                    # เดินหน้าทดสอบเพื่อรู้ทิศ
+            else:
+                cmd = d / f
+                cmd /= abs(cmd)
+                ms = int(min(4000, max(500, 0.9 * abs(d) / speed)))
+            if stuck:                                            # ติดของ: เบี่ยงข้างก่อน
+                cmd *= complex(0.3, 1.0 if stuck % 2 else -1.0)
+                cmd /= abs(cmd)
+                ms = 1500
+            self.dev.joystick(-cmd.imag, -cmd.real, ms)
+            nap(1.2)                                             # เลขพิกัดบนจอตามช้า
+            new = rd()
+            if new is None:
+                return False
+            mv = new - pos
+            if abs(mv) < 2:
+                stuck += 1
+                if stuck >= 3:
+                    log("[เดินเร็ว] ติดสิ่งกีดขวาง เลิกเดิน")
+                    return False
+            else:
+                stuck = 0
+                if abs(mv) >= 3:                                 # ปรับทิศ/ความเร็วจากที่เดินได้จริง
+                    f = (mv / cmd) / abs(mv)
+                    speed = min(0.006, max(0.0012, abs(mv) / ms))
+            pos = new
+        return abs(tgt - pos) <= tol * 1.5
 
     def _rocks_now(self):
         fr = self.frame()
