@@ -148,6 +148,7 @@ HIT_TIMEOUT = 150             # ตีหินก้อนเดียวไม
 HP_NO_DROP_RETRY = 2          # เลือดไม่ลดกี่รอบติดกัน -> ขยับเข้าไปอีกนิดแล้วกดใหม่
 TIRED_REST_SEC = 0            # พักตอนขึ้น 'เหนื่อย' กี่วินาที (0 = ไม่พัก ตีต่อเลย)
 STEP_MS_MIN, STEP_MS_MAX = 300, 750
+DIAG_NEAR_TRY = 190            # แร่หายหลังเดินเฉียงจากระยะไม่เกินนี้ = ชิดแล้ว ลองตี
 NEAR_TRUST_DIST = 170          # ใช้ 'สีหินรอบตัวเยอะ = ชิดแล้ว' ได้ก็ต่อเมื่อหินที่เห็นอยู่ไม่เกินระยะนี้ (กันนับพื้น/ตัวละครผิด)
 WALK_MS_PER_PX = 18            # เดินเข้าหาหินตอนตีไม่โดน: ms ต่อ px ที่ยังขาด (ตัวละครเดินช้า ~55px/วิ)
 NEAR_DIST = 105               # ระยะ (px อ้างอิง) เท้า->ฐานหิน ที่ลองตีได้
@@ -3890,6 +3891,13 @@ class RockLoop:
                 lost += 1
                 save_live(draw_track(fr, rocks, None, 0, False, 0, lost=True))
                 ui(f"🔴 เสียเป้า ({lost}/3)")
+                if diag_prev is not None and diag_prev <= DIAG_NEAR_TRY * fr.sy:
+                    # near1: เดินเฉียงจากระยะใกล้แล้วแร่หาย = ตัวละครชิดแร่จนบัง (เดิมหมุนหาใหม่วนทั้งที่ยืนติดแร่) -> ลองตี 1 ครั้ง ดูชื่อเป้า
+                    log(f"[เดิน] แร่หายหลังเดินเฉียงจากระยะ {diag_prev:.0f} -> น่าจะชิดแล้ว ลองตี")
+                    diag_prev = None
+                    if self.probe_hit():
+                        ui("📍 ชิดแร่แล้ว (ตัวบังแร่) → ตี")
+                        return self._arrived(self.frame(fast=True))
                 if last_seg is not None and ATTACK_TRY_DIST > 0 and last_seg <= 1.8 * ATTACK_TRY_DIST * fr.sy and last_inlane:
                     ui("📍 หินหายตอนชิดตัว (ตัวละครบังหิน) → ลองกดตี")
                     return self._arrived(fr)
