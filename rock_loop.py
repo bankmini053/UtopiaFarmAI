@@ -2754,6 +2754,76 @@ def k_report(bot, rnd, rock):
     return rock is not None
 
 
+# --- ฝากแร่เข้ากล่อง "sell" ที่บ้าน หลังวาร์ปกลับ (กระเป๋าเต็ม) แล้วกลับไปขุดต่อ -----------------
+HOME_DEPOSIT = True
+HOME_ICON_DIR = os.path.join(BASE_DIR, "icons", "home")
+DEPOSIT_ORES = ("ore_copper", "ore_stone", "ore_crystal", "ore_coal")    # แร่ที่ย้ายเข้ากล่อง (ผู้ใช้วงไว้)
+BAG_ZONE = (140, 105, 565, 700)        # ช่องของใน "My Bag" (ซ้าย) เท่านั้น ไม่แตะฝั่งกล่อง
+ORE_TPL_THR = 0.70
+OPEN_TPL_THR = 0.60
+MYBAG_TPL_THR = 0.60
+CLOSE_X = (1182, 26)                   # ปุ่ม X ขาวมุมขวาบน ปิดหน้าต่างกล่อง
+SELL_WORDS = ("sell", "sel", "ell")
+HOME_WARP_PT = (6339, 13453)           # จุดที่หินวาร์ปพามา
+_HOME_TPL = {}
+
+
+def _home_tpl(name):
+    if name not in _HOME_TPL:
+        _HOME_TPL[name] = cv2.imread(os.path.join(HOME_ICON_DIR, name + ".png"))
+    return _HOME_TPL[name]
+
+
+def find_tpl(fr, name, roi, thr):
+    """หาไอคอน (ต้นแบบขนาดอ้างอิง 1210x720) ใน roi -> (คะแนน, x, y กลางไอคอน) หรือ None"""
+    t = _home_tpl(name)
+    if t is None:
+        return None
+    x1, y1, x2, y2 = fr.box(roi)
+    x1, y1 = max(0, x1), max(0, y1)
+    sub = fr.img[y1:y2, x1:x2]
+    best = None
+    for s in (0.92, 1.0, 1.08):
+        tt = cv2.resize(t, None, fx=fr.sx * s, fy=fr.sy * s, interpolation=cv2.INTER_AREA)
+        if tt.shape[0] >= sub.shape[0] or tt.shape[1] >= sub.shape[1]:
+            continue
+        r = cv2.matchTemplate(sub, tt, cv2.TM_CCOEFF_NORMED)
+        _, v, _, loc = cv2.minMaxLoc(r)
+        if best is None or v > best[0]:
+            best = (float(v), x1 + loc[0] + tt.shape[1] // 2, y1 + loc[1] + tt.shape[0] // 2)
+    return best if best and best[0] >= thr else None
+
+
+def find_sell_label(fr):
+    """ป้ายชื่อสีเขียว "sell" เหนือกล่อง -> (x, y, กว้าง) พิกัดจอ หรือ None"""
+    hsv = cv2.cvtColor(fr.img, cv2.COLOR_BGR2HSV)
+    m = ((hsv[..., 0] >= 45) & (hsv[..., 0] <= 80) & (hsv[..., 1] > 150) & (hsv[..., 2] > 150)).astype(np.uint8) * 255
+    m[int(620 * fr.sy):, :] = 0
+    m[:int(90 * fr.sy), :int(150 * fr.sx)] = 0                    # HUD มุมซ้ายบน
+    m[:int(130 * fr.sy), int(960 * fr.sx):] = 0                   # แผนที่มุมขวาบน
+    k = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((5, 9), np.uint8))
+    n, lab, st, _ = cv2.connectedComponentsWithStats(k)
+    best = None
+    for i in range(1, n):
+        x, y, w, h, a = [int(v) for v in st[i]]
+        rw, rh = w / fr.sx, h / fr.sy
+        if not (22 <= rw <= 130 and 9 <= rh <= 48 and a > 50 * fr.sx * fr.sy):
+            continue
+        txt = ""
+        if pytesseract is not None and HAS_TESS:
+            crop = fr.img[max(0, y - 4):y + h + 4, max(0, x - 4):x + w + 4]
+            g = cv2.resize(crop, None, fx=3, fy=3)
+            hh = cv2.cvtColor(g, cv2.COLOR_BGR2HSV)
+            bw = 255 - (((hh[..., 1] > 120) & (hh[..., 2] > 120)) * 255).astype(np.uint8)
+            try:
+                txt = pytesseract.image_to_string(bw, config="--psm 7").strip().lower()
+            except Exception:
+                txt = ""
+        if any(wd in txt for wd in SELL_WORDS) and (best is None or w > best[2]):
+            best = (x + w // 2, y + h // 2, w)
+    return best
+
+
 class RockLoop:
     def __init__(self, dev, profiles, period_override=None):
         self.dev, self.profiles = dev, profiles
@@ -3104,7 +3174,118 @@ class RockLoop:
             raise
         except Exception as e:
             log(f"[วาร์ป] กดผิดพลาด {e!r}")
+        if HOME_DEPOSIT:
+            ok = False
+            try:
+                ok = self.deposit_home()
+            except Stop:
+                raise
+            except Exception as e:
+                import traceback
+                log("[บ้าน] ฝากแร่พัง " + traceback.format_exc()[-800:].replace("\n", " / "))
+            if ok:
+                return
         raise Stop("กระเป๋าเต็ม — กดหินวาร์ปกลับบ้านแล้ว รอเคลียร์ของ")
+
+    def deposit_home(self):
+        """ถึงบ้านแล้ว: หมุนหาป้าย "sell" -> เดินเข้าใกล้ -> กดรูปมือ -> Open the box -> กดแร่ทีละช่อง
+        (ภาพเปลี่ยนทุกครั้งที่กด) -> กด X -> กลับไปจุดขุด -> True | False = ทำไม่สำเร็จ (บอทหยุด แจ้งผู้ใช้)"""
+        d = self.dev
+        ui("🏠 ถึงบ้าน → หมุนหากล่อง sell")
+        nap(2.0)
+        set_coord_ref(HOME_WARP_PT)                              # วาร์ปมาแล้ว ตำแหน่งกระโดด: ตั้งค่าอ้างอิงพิกัดใหม่
+        self.nav.last = HOME_WARP_PT
+        opened = False
+        turns = taps = 0
+        for step in range(24):
+            fr = self.frame(guard=False, fast=True)
+            if find_tpl(fr, "open_box", (700, 180, 1210, 420), OPEN_TPL_THR):
+                opened = True
+                break
+            lab = find_sell_label(fr)
+            if lab is None:
+                if turns >= 8:
+                    break
+                turns += 1
+                ui(f"🔄 ยังไม่เห็นกล่อง หมุนหา {turns}/8")
+                self.cam.turn_left_blind(CAM_SCAN_SHIFT)
+                nap(0.6)
+                continue
+            off = (lab[0] - fr.w / 2.0) / fr.sx
+            log(f"[บ้าน] เห็นป้าย sell ที่ {lab[0]},{lab[1]} เยื้อง {off:+.0f}")
+            if abs(off) > 70:
+                self.cam.turn_by(-off * 0.8)
+                nap(0.5)
+                continue
+            h = find_hand(fr) or fr.A("hand_guess")              # ใกล้กล่องแล้วรูปมือขึ้น: กดมือ
+            d.tap(*h)
+            taps += 1
+            nap(1.8)
+            fr2 = self.frame(guard=False, fast=True)
+            if find_tpl(fr2, "open_box", (700, 180, 1210, 420), OPEN_TPL_THR):
+                opened = True
+                break
+            if not sword_present(fr2)[0]:                        # ปุ่มดาบหาย = เปิดหน้าต่างอะไรบางอย่าง รอเมนูขึ้น
+                nap(1.5)
+                if find_tpl(self.frame(guard=False, fast=True), "open_box", (700, 180, 1210, 420), OPEN_TPL_THR):
+                    opened = True
+                    break
+                d.tap(*fr2.A("hand_guess"))                      # ไม่ใช่เมนูกล่อง: กดซ้ำเพื่อปิด
+                nap(1.0)
+            d.joystick(0, -1, 450)                               # ยังไม่ใกล้พอ เดินเข้าไปอีกนิด
+            nap(0.6)
+        if not opened:
+            ui("⚠️ หากล่อง sell / ปุ่ม Open the box ไม่เจอ")
+            save_event("home_nobox", self.frame(guard=False, fast=True))
+            return False
+        fr = self.frame(guard=False, fast=True)
+        ob = find_tpl(fr, "open_box", (700, 180, 1210, 420), OPEN_TPL_THR)
+        ui("📦 กด Open the box")
+        d.tap(ob[1], ob[2])
+        bag_ok = False
+        for _ in range(8):
+            nap(0.8)
+            fr = self.frame(guard=False, fast=True)
+            if find_tpl(fr, "my_bag", (20, 30, 300, 130), MYBAG_TPL_THR):
+                bag_ok = True
+                break
+        if not bag_ok:
+            ui("⚠️ หน้าต่างกล่องไม่ขึ้น")
+            save_event("home_nobag", fr)
+            return False
+        moved = 0
+        for _ in range(40):
+            fr = self.frame(guard=False, fast=True)
+            hits = [m for m in (find_tpl(fr, n, BAG_ZONE, ORE_TPL_THR) for n in DEPOSIT_ORES) if m]
+            if not hits:
+                break
+            m = max(hits)
+            d.tap(m[1], m[2])                                    # ช่องนี้ย้ายเข้ากล่อง ช่องอื่นเลื่อน -> อ่านภาพใหม่ทุกครั้ง
+            moved += 1
+            nap(0.8)
+        ui(f"📦 ย้ายแร่เข้ากล่อง {moved} ช่อง")
+        save_event("home_deposit", self.frame(guard=False, fast=True))
+        for _ in range(3):
+            fr = self.frame(guard=False, fast=True)
+            d.tap(int(CLOSE_X[0] * fr.sx), int(CLOSE_X[1] * fr.sy))
+            nap(1.5)
+            if sword_present(self.frame(guard=False, fast=True))[0]:
+                break
+        fr = self.frame(guard=False, fast=True)
+        if not sword_present(fr)[0]:
+            ui("⚠️ ปิดหน้าต่างกล่องแล้วไม่เห็นปุ่มดาบ")
+            save_event("home_noclose", fr)
+            return False
+        self.bag_full = False
+        self.stats["กลับบ้านสำเร็จ"] += 1
+        if moved == 0 or (bag_state(fr) == "full" and self._bag_full_confirm()):
+            ui("⚠️ ฝากแร่แล้วกระเป๋ายังเต็ม (มีของอื่นเต็มกระเป๋า)")
+            return False
+        ui("✅ ฝากแร่เสร็จ → กลับไปขุดต่อ")
+        self.eat_if_hungry(force=True)
+        self._return_home("ฝากแร่เสร็จ กลับจุดขุด", count=False)
+        self._last_prog_t = time.time()
+        return True
 
     def go_box(self):
         if not self.box_pt:
