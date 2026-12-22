@@ -215,8 +215,9 @@ SKY_HI = 0.16                 # fix84: ท้องฟ้าในครึ่�
 LEVEL_STEP_PX = 35           # fix84: ก้มทีละกี่ px ตอนปรับมุมกล้อง
 LEVEL_MAX_STEPS = 3
 PITCH_RESET = True            # fix87: เริ่มรอบหาแร่ทุกครั้ง ตั้งมุมก้มใหม่ให้เท่าเดิม (กล้องก้มลงสุดแล้วเห็นแค่พื้นรอบเท้า = "หาแร่ไม่เจอ")
-PITCH_FLOOR_PX = 450          # ลากก้มให้สุดก่อน (เกินขีดจำกัดได้ เกมหยุดที่ก้มสุดเอง) = จุดอ้างอิงที่รู้แน่นอน
+PITCH_FLOOR_PX = 1100          # ลากก้มให้สุดก่อน (เกินขีดจำกัดได้ เกมหยุดที่ก้มสุดเอง) = จุดอ้างอิงที่รู้แน่นอน
 PITCH_STD_UP = 430            # จากก้มสุด เงยขึ้นเท่านี้ = มุมมาตรฐาน (420 ผู้ใช้ว่ายังต่ำ / 560 ฟ้าครึ่งจอ ตีพลาด)
+PITCH_CAL = (140, 280, 420, 490, 560, 630, 700, 770)
 PITCH_UP_STEP = 30            # หาแร่ไม่เจอ: รอบถัดไปเงยเพิ่มทีละเท่านี้ (เห็นแร่ไกลขึ้น)
 PITCH_UP_EXTRA = 90           # เงยเพิ่มรวมไม่เกินนี้ ตีแร่สำเร็จแล้วกลับมุมมาตรฐาน
 BAR_LOST_RETRY = 3            # แถบเป้าหายตอนเลือดยังเหลือเยอะ: ตีต่ออีกกี่ครั้งก่อนสรุปว่าหลุดเป้า
@@ -2398,6 +2399,22 @@ class Camera:
             left -= step
             nap(0.15)
         nap(0.3)
+        if PITCH_CAL and not getattr(self, "_pcal", False):     # วัดครั้งเดียวต่อการรัน: ถ่ายภาพทุกระดับมุมไว้เลือกค่า
+            self._pcal = True
+            done = 0
+            for lv in PITCH_CAL:
+                self._drag_axis(-sign * (lv - done), pa)
+                done = lv
+                nap(0.6)
+                try:
+                    save_event(f"pitch{lv}", self._snap())
+                except Exception as e:
+                    log(f"[กล้อง] เก็บภาพวัดมุมพลาด {e!r}")
+            left = PITCH_FLOOR_PX
+            while left > 0:
+                self._drag_axis(sign * 220, pa)
+                left -= 220
+                nap(0.15)
         up = total_up = PITCH_STD_UP + int(extra)
         while up > 0:
             step = min(140, up)
