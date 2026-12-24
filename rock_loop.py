@@ -2825,13 +2825,16 @@ def k_report(bot, rnd, rock):
 EXPLORE_MS = 2000                      # เดินสุ่มหาแร่ก้าวละกี่ ms (เดิม 800 = แค่ ~2 หน่วย วนอยู่ที่เดิม)
 HOME_DEPOSIT = True
 HOME_ICON_DIR = os.path.join(BASE_DIR, "icons", "home")
-DEPOSIT_ORES = ("ore_copper", "ore_stone", "ore_crystal", "ore_coal")    # แร่ที่ย้ายเข้ากล่อง (ผู้ใช้วงไว้)
+DEPOSIT_ORES = ("ore_copper", "ore_stone", "ore_crystal", "ore_coal", "ore_gold")    # แร่ที่ย้ายเข้ากล่อง (ore_crystal = ผลึกเทา) คริสตัลม่วงต้องเก็บไว้ซ่อมขวาน
+ORE_COLOR_TOL = 38.0                   # locker1: สีเฉลี่ยของช่องต้องตรงต้นแบบ (คริสตัลม่วงรูปทรงเหมือนผลึกเทา เคยถูกย้ายลงกล่องจนซ่อมขวานไม่ได้)
+BOX_NAMES = ("locker", "sell")         # ชื่อกล่องของเรา เรียงตามที่อยากใช้ก่อน (Crystal Locker ที่ย้ายมาใกล้จุดวาร์ป)
 BAG_ZONE = (140, 105, 565, 700)        # ช่องของใน "My Bag" (ซ้าย) เท่านั้น ไม่แตะฝั่งกล่อง
 ORE_TPL_THR = 0.70
 OPEN_TPL_THR = 0.60
 MYBAG_TPL_THR = 0.60
 CLOSE_X = (1182, 26)                   # ปุ่ม X ขาวมุมขวาบน ปิดหน้าต่างกล่อง
-SELL_WORDS = ("sell", "sel", "ell")
+BOX_WORDS = {"sell": ("sell", "sel", "ell"), "locker": ("locker", "crystal", "lock", "ocker", "cryst", "rystal")}
+TARGET_BAR = (60, 300, 430, 390)       # แถบชื่อเป้าหมายซ้ายจอ: ชื่อกล่องที่ค้างอยู่ตรงนี้ไม่ใช่ป้ายในฉาก
 HOME_CAM_START = (760, 250)            # จุดเริ่มลากกล้องตอนอยู่บ้าน (ไม่ทับปุ่ม)
 NEAR_LIST_BTN = (937, 345)             # ปุ่มรายการของใกล้ตัว (ขึ้นเมื่ออยู่ใกล้ของที่กดได้)
 MENU_NEXT = (708, 387)                 # ลูกศร > เลือกของชิ้นถัดไปในหน้าเมนูกล่อง
@@ -2868,20 +2871,48 @@ def find_tpl(fr, name, roi, thr):
     return best if best and best[0] >= thr else None
 
 
-def find_sell_label(fr):
-    """ป้ายชื่อสีเขียว "sell" เหนือกล่อง -> (x, y, กว้าง) พิกัดจอ หรือ None"""
+def find_ore_slot(fr, name, roi, thr):
+    """เหมือน find_tpl แต่ลองทุกช่องที่รูปทรงผ่าน แล้วเอาเฉพาะช่องที่ "สี" ตรงต้นแบบ -> (คะแนน, x, y) หรือ None"""
+    t = _home_tpl(name)
+    if t is None:
+        return None
+    tt = cv2.resize(t, None, fx=fr.sx, fy=fr.sy, interpolation=cv2.INTER_AREA)
+    th, tw = tt.shape[:2]
+    x1, y1, x2, y2 = fr.box(roi)
+    x1, y1 = max(0, x1), max(0, y1)
+    sub = fr.img[y1:y2, x1:x2]
+    if th >= sub.shape[0] or tw >= sub.shape[1]:
+        return None
+    r = cv2.matchTemplate(sub, tt, cv2.TM_CCOEFF_NORMED)
+    want = tt.reshape(-1, 3).mean(axis=0)
+    for _ in range(12):
+        _, v, _, (lx, ly) = cv2.minMaxLoc(r)
+        if v < thr:
+            return None
+        got = sub[ly:ly + th, lx:lx + tw].reshape(-1, 3).mean(axis=0)
+        if float(np.abs(got - want).max()) <= ORE_COLOR_TOL:
+            return float(v), x1 + lx + tw // 2, y1 + ly + th // 2
+        r[max(0, ly - th // 2):ly + th // 2 + 1, max(0, lx - tw // 2):lx + tw // 2 + 1] = -1.0      # สีไม่ตรง: ข้ามช่องนี้
+    return None
+
+
+def find_box_label(fr, names=BOX_NAMES, scene=True):
+    """ป้ายชื่อกล่องสีเขียว (ของเรา; ของคนอื่นเป็นสีแดง) -> (x, y, กว้าง, ชื่อ) พิกัดจอ หรือ None"""
     hsv = cv2.cvtColor(fr.img, cv2.COLOR_BGR2HSV)
     m = ((hsv[..., 0] >= 45) & (hsv[..., 0] <= 80) & (hsv[..., 1] > 150) & (hsv[..., 2] > 150)).astype(np.uint8) * 255
     m[int(620 * fr.sy):, :] = 0
     m[:int(90 * fr.sy), :int(150 * fr.sx)] = 0                    # HUD มุมซ้ายบน
     m[:int(130 * fr.sy), int(960 * fr.sx):] = 0                   # แผนที่มุมขวาบน
-    k = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((5, 9), np.uint8))
+    if scene:
+        a1, b1, a2, b2 = fr.box(TARGET_BAR)
+        m[b1:b2, max(0, a1):a2] = 0
+    k = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((5, 15), np.uint8))
     n, lab, st, _ = cv2.connectedComponentsWithStats(k)
     best = None
     for i in range(1, n):
         x, y, w, h, a = [int(v) for v in st[i]]
         rw, rh = w / fr.sx, h / fr.sy
-        if not (22 <= rw <= 130 and 9 <= rh <= 48 and a > 50 * fr.sx * fr.sy):
+        if not (22 <= rw <= 300 and 9 <= rh <= 48 and a > 50 * fr.sx * fr.sy):
             continue
         txt = ""
         if pytesseract is not None and HAS_TESS:
@@ -2893,9 +2924,18 @@ def find_sell_label(fr):
                 txt = pytesseract.image_to_string(bw, config="--psm 7").strip().lower()
             except Exception:
                 txt = ""
-        if any(wd in txt for wd in SELL_WORDS) and (best is None or w > best[2]):
-            best = (x + w // 2, y + h // 2, w)
-    return best
+        for rank, nm in enumerate(names):
+            if any(wd in txt for wd in BOX_WORDS[nm]):
+                if best is None or (-rank, w) > best[0]:
+                    best = ((-rank, w), (x + w // 2, y + h // 2, w, nm))
+                break
+    return best[1] if best else None
+
+
+def find_sell_label(fr):
+    """(ชื่อเดิม) ป้ายกล่อง sell เท่านั้น"""
+    lab = find_box_label(fr, ("sell",))
+    return lab[:3] if lab else None
 
 
 class RockLoop:
@@ -3357,34 +3397,79 @@ class RockLoop:
         raise Stop("กระเป๋าเต็ม — กดหินวาร์ปกลับบ้านแล้ว รอเคลียร์ของ")
 
     @staticmethod
-    def _menu_is_sell(fr):
-        """แถบชื่อบนสุดกลางจอ (0-32px) เป็น sell ไหม"""
+    def _menu_box_name(fr):
+        """แถบชื่อบนสุดกลางจอ (0-32px) ของเมนู -> "locker" | "sell" | None"""
         import copy
         t = copy.copy(fr)
         t.img = fr.img.copy()
         t.img[int(36 * fr.sy):] = 0
         t.img[:, :int(480 * fr.sx)] = 0
         t.img[:, int(740 * fr.sx):] = 0
-        lab = find_sell_label(t)
-        log(f"[บ้าน] ชื่อบนสุดเป็น sell: {bool(lab)}")
-        return bool(lab)
+        lab = find_box_label(t, scene=False)
+        log(f"[บ้าน] ชื่อบนสุดของเมนู: {lab[3] if lab else 'ไม่ใช่กล่องเรา'}")
+        return lab[3] if lab else None
+
+    def _find_box_menu(self):
+        """เมนูของใกล้ตัวเปิดอยู่: กดลูกศรเลือกชิ้นถัดไปจนเจอกล่องของเราที่มีปุ่ม Open the box -> ตำแหน่งปุ่ม | None
+        เอา Crystal Locker ก่อน วนครบแล้วไม่มีถึงใช้ sell"""
+        for want in BOX_NAMES:
+            seen = set()
+            for k in range(10):
+                fr = self.frame(guard=False, fast=True)
+                if sword_present(fr)[0]:                         # เมนูปิดไปแล้ว
+                    return None
+                ob = find_tpl(fr, "open_box", (700, 180, 1210, 420), OPEN_TPL_THR)
+                nm = self._menu_box_name(fr) if ob else None
+                seen.add(nm)
+                if ob and nm == want:
+                    return ob
+                self.dev.tap(int(MENU_NEXT[0] * fr.sx), int(MENU_NEXT[1] * fr.sy))
+                nap(1.2)
+            if not seen & set(BOX_NAMES):                        # วนครบแล้วไม่มีกล่องเราเลย
+                return None
+        return None
+
+    def _tap_hand_menu(self, pt):
+        """กดรูปมือที่ pt -> รอเมนู -> ปุ่ม Open the box ของกล่องเรา | None (ปิดเมนูที่ไม่ใช่ให้แล้ว)"""
+        self.dev.tap(*pt)
+        for _ in range(4):
+            nap(0.9)
+            fr = self.frame(guard=False, fast=True)
+            if not sword_present(fr)[0]:                         # ปุ่มดาบหาย = เมนูขึ้น
+                ob = self._find_box_menu()
+                if ob:
+                    return ob
+                if not sword_present(self.frame(guard=False, fast=True))[0]:
+                    self.dev.tap(*fr.A("hand_guess"))            # ไม่ใช่กล่องเรา: กดซ้ำเพื่อปิด
+                    nap(1.0)
+                return None
+        return None
 
     def deposit_home(self):
-        """ถึงบ้านแล้ว: หมุนหาป้าย "sell" -> เดินเข้าใกล้ -> กดรูปมือ -> Open the box -> กดแร่ทีละช่อง
-        (ภาพเปลี่ยนทุกครั้งที่กด) -> กด X -> กลับไปจุดขุด -> True | False = ทำไม่สำเร็จ (บอทหยุด แจ้งผู้ใช้)"""
+        """ถึงบ้านแล้ว: กดรูปมือ (กล่องอยู่ใกล้จุดวาร์ป) -> ถ้าไม่ขึ้นค่อยหมุนหาป้ายกล่องแล้วเดินเข้าไป -> Open the box
+        -> กดแร่ทีละช่อง (ภาพเปลี่ยนทุกครั้งที่กด) -> กด X -> กลับไปจุดขุด -> True | False = ทำไม่สำเร็จ (บอทหยุด แจ้งผู้ใช้)"""
         d = self.dev
-        ui("🏠 ถึงบ้าน → หมุนหากล่อง sell")
+        ui("🏠 ถึงบ้าน → หากล่อง")
         nap(2.0)
         set_coord_ref(HOME_WARP_PT)                              # วาร์ปมาแล้ว ตำแหน่งกระโดด: ตั้งค่าอ้างอิงพิกัดใหม่
         self.nav.last = HOME_WARP_PT
-        opened = False
-        turns = taps = 0
-        for step in range(24):
-            fr = self.frame(guard=False, fast=True)
-            if find_tpl(fr, "open_box", (700, 180, 1210, 420), OPEN_TPL_THR):
-                opened = True
+        for _ in range(8):                                       # รอฉากโหลดเสร็จ
+            if sword_present(self.frame(guard=False, fast=True))[0]:
                 break
-            lab = find_sell_label(fr)
+            nap(1.0)
+        ob = None
+        for k in range(3):                                       # กล่องย้ายมาใกล้จุดวาร์ปแล้ว: กดมือได้เลยไม่ต้องเดิน
+            fr = self.frame(guard=False, fast=True)
+            h = find_hand(fr)
+            pt = h or (fr.A("hand_guess") if k % 2 == 0 else (int(NEAR_LIST_BTN[0] * fr.sx), int(NEAR_LIST_BTN[1] * fr.sy)))
+            ui(f"✋ กด{'รูปมือ' if h else 'ตำแหน่งมือ'} ({k + 1}/3)")
+            ob = self._tap_hand_menu(pt)
+            if ob:
+                break
+        turns = taps = 0
+        for step in range(24 if not ob else 0):
+            fr = self.frame(guard=False, fast=True)
+            lab = find_box_label(fr)
             if lab is None:
                 if turns >= 8:
                     break
@@ -3394,7 +3479,7 @@ class RockLoop:
                 nap(0.6)
                 continue
             off = (lab[0] - fr.w / 2.0) / fr.sx
-            log(f"[บ้าน] เห็นป้าย sell ที่ {lab[0]},{lab[1]} เยื้อง {off:+.0f}")
+            log(f"[บ้าน] เห็นป้าย {lab[3]} ที่ {lab[0]},{lab[1]} เยื้อง {off:+.0f}")
             if abs(off) > 70:
                 self.cam.turn_by(-off * 0.8)
                 nap(0.5)
@@ -3403,41 +3488,15 @@ class RockLoop:
             if h is None:                                        # ไม่เห็นมือ: สลับลองตำแหน่งมือ / ปุ่มรายการของใกล้ตัว
                 h = fr.A("hand_guess") if taps % 2 == 0 else (int(NEAR_LIST_BTN[0] * fr.sx), int(NEAR_LIST_BTN[1] * fr.sy))
             log(f"[บ้าน] กล่องอยู่กลางจอแล้ว กดมือที่ {h[0]},{h[1]}")
-            d.tap(*h)
             taps += 1
-            nap(1.8)
-            fr2 = self.frame(guard=False, fast=True)
-            if find_tpl(fr2, "open_box", (700, 180, 1210, 420), OPEN_TPL_THR):
-                opened = True
+            ob = self._tap_hand_menu(h)
+            if ob:
                 break
-            if not sword_present(fr2)[0]:                        # ปุ่มดาบหาย = เปิดหน้าต่างอะไรบางอย่าง รอเมนูขึ้น
-                nap(1.5)
-                if find_tpl(self.frame(guard=False, fast=True), "open_box", (700, 180, 1210, 420), OPEN_TPL_THR):
-                    opened = True
-                    break
-                d.tap(*fr2.A("hand_guess"))                      # ไม่ใช่เมนูกล่อง: กดซ้ำเพื่อปิด
-                nap(1.0)
             d.joystick(0, -1, 450)                               # ยังไม่ใกล้พอ เดินเข้าไปอีกนิด
             nap(0.6)
-        if not opened:
-            ui("⚠️ หากล่อง sell / ปุ่ม Open the box ไม่เจอ")
-            save_event("home_nobox", self.frame(guard=False, fast=True))
-            return False
-        fr = self.frame(guard=False, fast=True)
-        for k in range(9):                                       # ชื่อบนสุดต้องเป็น sell (แถวนั้นมีกล่องอื่นด้วย) ไม่ใช่ = กดลูกศรเลือกชิ้นถัดไป
-            if self._menu_is_sell(fr):
-                break
-            log(f"[บ้าน] เมนูนี้ไม่ใช่กล่อง sell -> เลือกชิ้นถัดไป {k + 1}")
-            d.tap(int(MENU_NEXT[0] * fr.sx), int(MENU_NEXT[1] * fr.sy))
-            nap(1.2)
-            fr = self.frame(guard=False, fast=True)
-        else:
-            ui("⚠️ เปิดเมนูได้แต่ไม่เจอกล่องชื่อ sell")
-            save_event("home_notsell", fr)
-            return False
-        ob = find_tpl(fr, "open_box", (700, 180, 1210, 420), OPEN_TPL_THR)
         if not ob:
-            save_event("home_noopen", fr)
+            ui("⚠️ หากล่อง / ปุ่ม Open the box ไม่เจอ")
+            save_event("home_nobox", self.frame(guard=False, fast=True))
             return False
         ui("📦 กด Open the box")
         d.tap(ob[1], ob[2])
@@ -3455,7 +3514,7 @@ class RockLoop:
         moved = 0
         for _ in range(40):
             fr = self.frame(guard=False, fast=True)
-            hits = [m for m in (find_tpl(fr, n, BAG_ZONE, ORE_TPL_THR) for n in DEPOSIT_ORES) if m]
+            hits = [m for m in (find_ore_slot(fr, n, BAG_ZONE, ORE_TPL_THR) for n in DEPOSIT_ORES) if m]
             if not hits:
                 break
             m = max(hits)
