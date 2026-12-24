@@ -94,7 +94,7 @@ BOTS = {
     },
 }
 EXCLUSIVE = "game"
-ACTIONS = ("start", "stop", "status", "update")
+ACTIONS = ("start", "stop", "status", "update", "home")      # home = ฉุกเฉิน: หยุดบอทเกม + กดปุ่มโฮมของเครื่อง
 
 
 # ------------------------------------------------------------------ เครื่องมือ
@@ -258,6 +258,17 @@ def do_stop(bot):
     return "; ".join(msgs) or "ไม่มีอะไรรันอยู่"
 
 
+def do_home():
+    """ฉุกเฉิน: กดปุ่มโฮมของเครื่องก่อน (ออกจากเกมทันที) แล้วหยุดบอทเกมที่รันอยู่ (ตัวบันทึกภาพไม่หยุด)"""
+    done = False
+    for prefix in (["su", "-c"], ["sh", "-c"]):
+        if sh(prefix + ["input keyevent 3"], timeout=15).returncode == 0:
+            done = True
+            break
+    msgs = [do_stop(b) for b in list(running()) if BOTS[b]["group"] == EXCLUSIVE]
+    return "; ".join((["กดปุ่มโฮมแล้ว"] if done else ["กดปุ่มโฮมไม่สำเร็จ"]) + msgs)
+
+
 def head():
     r = sh(["git", "log", "-1", "--format=%h %s"], cwd=BASE)
     return (r.stdout or "").strip()[:80]
@@ -287,6 +298,8 @@ def run_action(cmd):
             return do_start(str(cmd.get("bot", "")), cmd.get("args") or [])
         if act == "stop":
             return do_stop(str(cmd.get("bot") or "all"))
+        if act == "home":
+            return do_home()
         if act == "update":
             return do_update("--force" in (cmd.get("args") or []))
         return "ok"
