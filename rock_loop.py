@@ -1661,6 +1661,8 @@ def find_hand(fr):
 
 FIGHT_ENABLED = True          # โดนมอนสเตอร์ตี (เลือดตัวละครลด) -> ตีสวนด้วยปุ่มดาบเลย (มอนตายง่าย)
 FIGHT_DROP = 0.05             # เลือดตัวละครลดเกินเท่านี้ระหว่างอ่าน 2 ครั้ง = โดนตี
+PANIC_HP = 0.20                # panic1: เลือดต่ำกว่านี้ = ใกล้ตาย -> กดปุ่มโฮมของเครื่องทันที แล้วหยุดบอท (ผู้ใช้สั่ง)
+SAFE_STOPS = ("ผู้ใช้สั่งหยุด", "กลับบ้านสำเร็จ", "กลับบ้านแล้ว")   # หยุดแบบปกติ/ปลอดภัยแล้ว: ไม่ต้องกดโฮม
 FLEE_HP = 0.50                 # เลือดต่ำกว่านี้และยังโดนตี -> เลิกสู้ วิ่งหนีให้พ้นก่อน แล้วค่อยกดหินวาร์ป (โดนตีตอนร่าย = วาร์ปถูกขัด)
 FLEE_MAX_SEC = 150
 FLEE_CAST_SEC = 14.0
@@ -2924,10 +2926,29 @@ class RockLoop:
         finally:
             self._fighting = False
 
+    def press_home(self, why):
+        """ปุ่มโฮมของเครื่อง (ออกจากหน้าเกม) เรียก su ตรง ไม่ผ่าน dev.sh() ที่จะโยน Stop ถ้ามีคำสั่งหยุดค้าง"""
+        if getattr(self, "_homed", False) or getattr(self.dev, "dry", False):
+            return
+        self._homed = True
+        ui(f"🆘 {why} → กดปุ่มโฮมออกจากเกม")
+        try:
+            subprocess.run(SHELL_PREFIX + ["input keyevent 3"], stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
+        except Exception as e:
+            log(f"[โฮม] กดไม่สำเร็จ {e!r}")
+
+    def _panic(self, hp, fr=None):
+        """เลือดใกล้หมด: กดโฮมก่อนอย่างอื่น แล้วค่อยเก็บภาพ/หยุด"""
+        self.press_home(f"เลือดเหลือ {hp:.0%} ใกล้ตาย")
+        save_event("panic", fr)
+        raise Stop(f"ใกล้ตาย (เลือด {hp:.0%}) กดปุ่มโฮมแล้ว")
+
     def _flee_home(self, hp):
         """เลือดต่ำ: วิ่งหนีจนเลือดหยุดลด -> กดหินวาร์ป -> เฝ้าเลือดระหว่างร่าย ถ้าโดนตี (ร่ายถูกขัด) วิ่งต่อแล้วกดใหม่
         จบด้วย Stop เสมอ (ถึงบ้าน / ล้ม / หมดเวลา) ให้ผู้ใช้ตัดสินใจรันต่อ"""
         self._fighting = True                                    # กันเรียกวนกลับเข้า _watch_fight
+        if hp < PANIC_HP:
+            self._panic(hp, self.dev.last)
         ui(f"🏃 เลือดเหลือ {hp * 100:.0f}% → วิ่งหนีก่อน แล้วค่อยกดหินกลับบ้าน")
 
         def look():
@@ -2952,6 +2973,8 @@ class RockLoop:
             f, cur = look()
             if f is None:
                 raise Stop("หนีไม่ทัน: ปุ่มดาบหาย (ตัวละครอาจล้ม)")
+            if cur < PANIC_HP:
+                self._panic(cur, f)
             hit = cur < last - 0.02
             last = cur
             log(f"[หนี] วิ่ง {i}: เลือด {cur:.0%} {'ยังโดนตี' if hit else 'ไม่โดนตี'}")
@@ -2966,6 +2989,8 @@ class RockLoop:
                 if g is None or not sword_present(g)[0]:         # จอโหลดตอนวาร์ป = ปกติ
                     continue
                 h2 = player_hp(g) or 0.0
+                if h2 < PANIC_HP:
+                    self._panic(h2, g)
                 if h2 < last - 0.02:
                     last, broken = h2, True
                     log(f"[หนี] โดนตีตอนร่าย เลือด {h2:.0%} -> วิ่งต่อ")
@@ -5239,6 +5264,9 @@ def main():
         bot.run(args.max_rounds)
     except Stop as e:
         ui(f"⏹ หยุด: {e}")
+        if not any(k in str(e) for k in SAFE_STOPS):             # หยุดเพราะมีปัญหา: ออกจากหน้าเกมให้ด้วย
+            save_event("problem", getattr(dev, "last", None))
+            bot.press_home("บอทหยุดเพราะมีปัญหา")
     except KeyboardInterrupt:
         ui("⏹ หยุด (Ctrl+C)")
     QUIET = False
