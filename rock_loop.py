@@ -218,10 +218,12 @@ LEVEL_STEP_PX = 35           # fix84: ก้มทีละกี่ px ตอ�
 LEVEL_MAX_STEPS = 3
 PITCH_RESET = True            # fix87: เริ่มรอบหาแร่ทุกครั้ง ตั้งมุมก้มใหม่ให้เท่าเดิม (กล้องก้มลงสุดแล้วเห็นแค่พื้นรอบเท้า = "หาแร่ไม่เจอ")
 PITCH_FLOOR_PX = 1100          # ลากก้มให้สุดก่อน (เกินขีดจำกัดได้ เกมหยุดที่ก้มสุดเอง) = จุดอ้างอิงที่รู้แน่นอน
-PITCH_STD_UP = 680            # วัดจากภาพจริง 22 ธ.ค.: จากก้มสุดจริง 420=มองพื้น 700=ขอบฟ้าอยู่ริมบน (แบบที่ผู้ใช้เลือก) 770=ฟ้าเยอะ
+PITCH_STD_UP = 730            # pitch6: 680 ยังก้มไป (ภาพจริง 25 ธ.ค. แร่ถูกตัดที่ขอบบน) | เดิม:
+#   680: วัดจากภาพจริง 22 ธ.ค.: จากก้มสุดจริง 420=มองพื้น 700=ขอบฟ้าอยู่ริมบน (แบบที่ผู้ใช้เลือก) 770=ฟ้าเยอะ
 PITCH_CAL = ()                # ใส่ระดับเพื่อถ่ายภาพวัดมุม เช่น (420, 560, 700)
 PITCH_UP_STEP = 30            # หาแร่ไม่เจอ: รอบถัดไปเงยเพิ่มทีละเท่านี้ (เห็นแร่ไกลขึ้น)
-PITCH_UP_EXTRA = 90           # เงยเพิ่มรวมไม่เกินนี้ ตีแร่สำเร็จแล้วกลับมุมมาตรฐาน
+SCAN_TILTS = (("up", 60),)     # pitch6: หาไม่เจอ -> เงยมองไกลอย่างเดียว (เดิมก้มลง 140 ก่อน เห็นแค่พื้นรอบเท้า ไม่เจอแร่เพิ่ม)
+PITCH_UP_EXTRA = 60           # เงยเพิ่มรวมไม่เกินนี้ ตีแร่สำเร็จแล้วกลับมุมมาตรฐาน
 BAR_LOST_RETRY = 3            # แถบเป้าหายตอนเลือดยังเหลือเยอะ: ตีต่ออีกกี่ครั้งก่อนสรุปว่าหลุดเป้า
 LOST_NEAR_PIX = 3500          # หินหายตอนเข้าใกล้: ต้องมีสีหินรอบตัวอย่างน้อยเท่านี้ถึงนับว่า 'หินบังกล้อง' (ไม่งั้น = เห็นผิด)
 HIT_BAR_WAIT = 2.5            # ตีแล้วรอแถบเลือดขึ้นได้นานสุดกี่วินาที (เกม RPG/เน็ตช้า มีดีเลย์)
@@ -2408,6 +2410,9 @@ class Camera:
             if dy < -CAM_MIN_SHIFT:
                 self.pitch_sign = sign
                 return sign * px
+            if abs(dy) < CAM_MIN_SHIFT and getattr(self, "pitch_sign", None) and getattr(self, "_from_floor", 0) >= px:
+                self._from_floor -= px                    # pitch6: กลางคืนวัดการขยับไม่ได้ แต่รู้ว่ากล้องอยู่เหนือจุดก้มสุดพอ = ก้มไปจริง ต้องคืนกล้องทีหลัง
+                return sign * px
             if abs(dy) < CAM_MIN_SHIFT and abs(sky1 - sky0) < 0.03:
                 log("[กล้อง] ลากก้มแล้วภาพไม่ขยับ (ก้มสุด/ชนขีดจำกัด) -> ไม่ลากกลับ (เดิมลากกลับทำให้กล้องเงยขึ้นเองทุกครั้ง)")
                 return 0                                  # fix84
@@ -2459,6 +2464,7 @@ class Camera:
                 left -= 220
                 nap(0.15)
         up = total_up = PITCH_STD_UP + int(extra)
+        self._from_floor = total_up
         part = up / math.ceil(up / 140.0)                       # แบ่งเท่าๆ กัน (เศษสั้นๆ < 16px นิ้วไม่ติด = มุมเพี้ยน)
         while up > 1:
             step = part
@@ -3881,9 +3887,9 @@ class RockLoop:
                         self.cam.tilt_restore(_keep)
                     except Exception as e:
                         log(f"[กล้อง] คืนกล้องค้างพลาด {e}")
-                for mode in ("down", "up"):
+                for mode, tpx in SCAN_TILTS:
                     try:
-                        tilt = self.cam.tilt_down() if mode == "down" else self.cam.tilt_up()
+                        tilt = self.cam.tilt_down(tpx) if mode == "down" else self.cam.tilt_up(tpx)
                     except Exception as e:
                         log(f"[กล้อง] {mode} พลาด {e}")
                         tilt = 0
