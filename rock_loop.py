@@ -2965,6 +2965,22 @@ class RockLoop:
         self.stats = {"ตีสำเร็จ": 0, "เก็บ": 0, "กลับบ้านสำเร็จ": 0, "รอบ": 0}
 
     # ---------------------------------------------------------------- พื้นฐาน
+    def _watch_hunger(self, fr):
+        """eat1: เช็กหิว/กระหายทุก ~8 วิ ไม่ว่าบอททำอะไรอยู่ (เดิมเช็กเฉพาะตอนตีแร่ เดิน/หาแร่นานๆ หลอดอาหารหมดจนเลือดลดเหลือ 27%)"""
+        now = time.time()
+        if getattr(self, "_fighting", False) or getattr(self, "_eating", False) or now - getattr(self, "_hung_t", 0.0) < 8.0:
+            return
+        self._hung_t = now
+        self._eating = True
+        try:
+            self.eat_if_hungry(fr, force=True)
+        except (Stop, AreaOut):
+            raise
+        except Exception as e:
+            log(f"[กิน] เช็กหิวพลาด {e!r}")
+        finally:
+            self._eating = False
+
     def _eat_guarded(self, fr):
         self._fighting = True                                    # กันเรียกวนกลับเข้า _watch_fight ตอนกิน
         try:
@@ -3135,6 +3151,7 @@ class RockLoop:
             raise Stop("จับภาพหน้าจอไม่ได้ (เช็คสิทธิ์รูท / su)")
         self.fr = fr
         self._watch_fight(fr)
+        self._watch_hunger(fr)
         if fast:
             return fr
         self.names, self.period, self._tstr, self._src = self.clock.current(fr)
