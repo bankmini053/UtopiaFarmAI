@@ -218,12 +218,12 @@ LEVEL_STEP_PX = 35           # fix84: ก้มทีละกี่ px ตอ�
 LEVEL_MAX_STEPS = 3
 PITCH_RESET = True            # fix87: เริ่มรอบหาแร่ทุกครั้ง ตั้งมุมก้มใหม่ให้เท่าเดิม (กล้องก้มลงสุดแล้วเห็นแค่พื้นรอบเท้า = "หาแร่ไม่เจอ")
 PITCH_FLOOR_PX = 1100          # ลากก้มให้สุดก่อน (เกินขีดจำกัดได้ เกมหยุดที่ก้มสุดเอง) = จุดอ้างอิงที่รู้แน่นอน
-PITCH_STD_UP = 730            # pitch6: 680 ยังก้มไป (ภาพจริง 25 ธ.ค. แร่ถูกตัดที่ขอบบน) | เดิม:
+PITCH_STD_UP = 695            # pitch7: 730-790 เงยไป (เห็นแต่ไกล เดินผ่านแร่ข้างตัวไปหาก้อนไกล) 695 = ขอบฟ้าริมบนแบบที่ผู้ใช้เลือก
 #   680: วัดจากภาพจริง 22 ธ.ค.: จากก้มสุดจริง 420=มองพื้น 700=ขอบฟ้าอยู่ริมบน (แบบที่ผู้ใช้เลือก) 770=ฟ้าเยอะ
 PITCH_CAL = ()                # ใส่ระดับเพื่อถ่ายภาพวัดมุม เช่น (420, 560, 700)
 PITCH_UP_STEP = 30            # หาแร่ไม่เจอ: รอบถัดไปเงยเพิ่มทีละเท่านี้ (เห็นแร่ไกลขึ้น)
 SCAN_TILTS = (("up", 60),)     # pitch6: หาไม่เจอ -> เงยมองไกลอย่างเดียว (เดิมก้มลง 140 ก่อน เห็นแค่พื้นรอบเท้า ไม่เจอแร่เพิ่ม)
-PITCH_UP_EXTRA = 60           # เงยเพิ่มรวมไม่เกินนี้ ตีแร่สำเร็จแล้วกลับมุมมาตรฐาน
+PITCH_UP_EXTRA = 30           # เงยเพิ่มรวมไม่เกินนี้ ตีแร่สำเร็จแล้วกลับมุมมาตรฐาน
 BAR_LOST_RETRY = 3            # แถบเป้าหายตอนเลือดยังเหลือเยอะ: ตีต่ออีกกี่ครั้งก่อนสรุปว่าหลุดเป้า
 LOST_NEAR_PIX = 3500          # หินหายตอนเข้าใกล้: ต้องมีสีหินรอบตัวอย่างน้อยเท่านี้ถึงนับว่า 'หินบังกล้อง' (ไม่งั้น = เห็นผิด)
 HIT_BAR_WAIT = 2.5            # ตีแล้วรอแถบเลือดขึ้นได้นานสุดกี่วินาที (เกม RPG/เน็ตช้า มีดีเลย์)
@@ -3234,6 +3234,12 @@ class RockLoop:
             raise
         except Exception as e:
             log(f"[พื้นที่] คืนกล้องพลาด {e!r}")
+        try:                                                   # walk3: เดินแบบหันจอก่อน (~4 ก้าว) แบบเดิมก้าวละ 10 วิ ใช้เป็นตัวสำรอง
+            if self.fast_walk(self.search_pt, AREA_HOME_TOL, 10):
+                ui("✅ กลับถึงจุดตั้งต้นแล้ว")
+                return
+        except Exception as e:
+            log(f"[พื้นที่] เดินเร็วกลับพลาด {e!r}")
         self.nav.M = None                                      # กล้องหมุนมาแล้ว ทิศจอย<->พิกัดเปลี่ยน ให้เรียนรู้ใหม่
         if POS_TRUST[0] is not None:
             self.nav.last = POS_TRUST[0]                       # ค่าอ้างอิงตอนเริ่มเดิน: อ่านกระโดดไกลเกิน COORD_MAX_JUMP จะไม่เชื่อ
@@ -4210,7 +4216,7 @@ class RockLoop:
             dx, dy = tgt["base"][0] - feet[0], tgt["base"][1] - feet[1]
             dist = math.hypot(dx, dy)
             if moved_prev and prev_seen is not None and prev_seen <= RELOCK_NEAR * fr.sy and dist > prev_seen + RELOCK_JUMP * fr.sy \
-                    and (prev_seen <= 110 * fr.sy or self.near_pixels(fr) >= NEAR_PIX / 3):
+                    and (prev_seen <= 190 * fr.sy or self.near_pixels(fr) >= NEAR_PIX / 3):
                 # เดินเข้าใกล้จนก้อนเดิมหายจากภาพ (เข้าเขตตัวละคร/UI) แล้วระบบเห็นก้อนอื่นที่ไกลกว่ามาก: ไม่เดินหนีไปก้อนอื่น ตีก้อนที่ชิดตัวเลย
                 log(f"[เดิน] ระยะกระโดด {prev_seen:.0f}->{dist:.0f} หลังเดินเข้าหา = ก้อนเดิมหายตอนใกล้")
                 ui("📍 ก้อนเดิมหายตอนชิดตัว → ถือว่าถึงแล้ว ลองกดตี")
@@ -4852,10 +4858,11 @@ class RockLoop:
             ui(f"━━ รอบ {r} │ ตี {self.stats['ตีสำเร็จ']} │ เก็บ {self.stats['เก็บ']} │ บ้าน {self.stats['กลับบ้านสำเร็จ']} ━━")
             if getattr(self, "bag_full", False) or (bag_state(self.frame(guard=False, fast=True)) == "full" and self._bag_full_confirm()):
                 self.go_bag_box()
-            if r == 1 and self.search_pt and math.hypot(self.search_pt[0] - HOME_WARP_PT[0], self.search_pt[1] - HOME_WARP_PT[1]) < 20:
-                ui("🚶 เริ่มจากที่บ้าน → เดินไปดงแร่ก่อน")
-                self.search_pt = MINE_PT
-                self.fast_walk(self.next_ore_pt(MINE_PT), 10, 10)
+            if r == 1 and self.search_pt and math.hypot(self.search_pt[0] - MINE_PT[0], self.search_pt[1] - MINE_PT[1]) <= AREA_RADIUS:
+                p0, self.search_pt = self.search_pt, MINE_PT       # walk3: ศูนย์กลางพื้นที่ = กลางดงแร่เสมอ (เดิมใช้จุดที่เริ่มรัน เริ่มข้างบ้านแล้วโดนดึงกลับมาข้างบ้าน)
+                if math.hypot(p0[0] - HOME_WARP_PT[0], p0[1] - HOME_WARP_PT[1]) < 26:
+                    ui("🚶 เริ่มจากที่บ้าน → เดินไปดงแร่ก่อน")
+                    self.fast_walk(self.next_ore_pt(MINE_PT), 10, 10)
             self._restore_tilt()
             self._pull_back()
             self.go_search()
