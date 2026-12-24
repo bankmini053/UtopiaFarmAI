@@ -1,1 +1,1 @@
-{"action": "status", "id": 407}
+{"action": "start", "bot": "rec", "args": ["--max-min", "120"], "id": 408}
