@@ -2272,6 +2272,8 @@ class Camera:
                 if abs(bx) >= 3 or abs(by) >= 3:
                     moved = True
             prev = cur
+            if not moved and i >= 4:                             # turn1: กลางคืนวัดการขยับไม่ได้ รอต่อก็ไม่เห็น (เดิมรอครบ 14 รอบ = 10 วิ ต่อการหมุน 1 ครั้ง)
+                break
             if moved and abs(dx) < 1.5 and abs(dy) < 1.5:
                 calm += 1
                 if calm >= 2:
