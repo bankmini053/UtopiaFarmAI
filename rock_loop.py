@@ -4744,7 +4744,8 @@ class RockLoop:
                 if pa:
                     break
                 h = find_hand(fr)
-                base = h or ((int(565 * fr.sx), int(376 * fr.sy)) if i % 2 == 0 else fr.A("hand_guess"))   # ไม่เจอมือ: สลับกดข้างตัวละคร(มือลอย)/ปุ่มมือขวา
+                # pick4: สลับกดปุ่มมือด้านขวาเสมอ (เดิมถ้าเห็นมือลอยข้างแร่จะกดแต่ตรงนั้น บางมุมกดไม่ติดเลย เสีย 24 วิ + ของทั้งก้อน 25 ธ.ค. 15:30, 15:35)
+                base = (h or (int(565 * fr.sx), int(376 * fr.sy))) if i % 2 == 0 else fr.A("hand_guess")   # ไม่เจอมือ: สลับกดข้างตัวละคร(มือลอย)/ปุ่มมือขวา
                 o = offs[i % len(offs)]
                 i += 1
                 d.tap(int(base[0] + o[0] * fr.sx), int(base[1] + o[1] * fr.sy))
