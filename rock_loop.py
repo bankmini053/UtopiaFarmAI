@@ -2925,6 +2925,7 @@ COUNT_THR = 0.52
 COUNT_NONE = 0.42
 # refill1: ของใช้ที่ผู้ใช้ใส่กล่องไว้ให้หยิบเมื่อใกล้หมด (ไอคอน, ชื่อ, เหลือน้อยกว่านี้ = หยิบ) ซ่อมขวาน 1 ครั้ง = คริสตัลม่วง 7 + หินเขียว 10
 REFILL_BY_COUNT = True                 # เทียบกับภาพจริงขนาดเต็มแล้ว (25 ธ.ค. 18:48: 27/145/246/194 ถูกหมด) อ่านก้ำกึ่ง = ไม่หยิบ รอจนหมด
+REFILL_ALWAYS = ("use_food",)           # food1: ผู้ใช้สั่ง (25 ธ.ค. 19:36) มีอาหารในกล่องเมื่อไหร่ หยิบมาเลย ไม่ต้องรอใกล้หมด
 REFILL = (("use_food", "อาหาร", 6), ("use_crystal", "คริสตัลม่วง", 21), ("use_orb", "หินเขียว", 30))
 BOX_ZONE = (575, 105, 985, 700)        # ช่องของในกล่อง (ขวา)
 OPEN_TPL_THR = 0.60
@@ -3665,10 +3666,13 @@ class RockLoop:
                 if have is not None and have >= low:
                     break
                 nap(0.8)
-            log(f"[หยิบของ] {name} ในกระเป๋า {have} (หยิบเมื่อน้อยกว่า {low})")
-            if have is None or have >= low or (have > 0 and not REFILL_BY_COUNT):
+            always = icon in REFILL_ALWAYS
+            log(f"[หยิบของ] {name} ในกระเป๋า {have} ({'หยิบทุกครั้งที่กล่องมี' if always else f'หยิบเมื่อน้อยกว่า {low}'})")
+            if not always and (have is None or have >= low or (have > 0 and not REFILL_BY_COUNT)):
                 continue
             b = find_ore_slot(fr, icon, BOX_ZONE, ORE_TPL_THR)
+            if not b and always and (have is None or have >= low):
+                continue                                         # กล่องไม่มี และของในกระเป๋ายังพอ
             if not b:
                 ui(f"⚠️ {name}ใกล้หมด (เหลือ {have}) และในกล่องไม่มี")
                 save_event("refill_none", fr)
