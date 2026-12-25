@@ -2886,6 +2886,11 @@ ORE_COLOR_TOL = 38.0                   # locker1: สีเฉลี่ยขอ
 BOX_NAMES = ("locker", "sell")         # ชื่อกล่องของเรา เรียงตามที่อยากใช้ก่อน (Crystal Locker ที่ย้ายมาใกล้จุดวาร์ป)
 BAG_ZONE = (140, 105, 565, 700)        # ช่องของใน "My Bag" (ซ้าย) เท่านั้น ไม่แตะฝั่งกล่อง
 ORE_TPL_THR = 0.70
+COUNT_THR = 0.52
+# refill1: ของใช้ที่ผู้ใช้ใส่กล่องไว้ให้หยิบเมื่อใกล้หมด (ไอคอน, ชื่อ, เหลือน้อยกว่านี้ = หยิบ) ซ่อมขวาน 1 ครั้ง = คริสตัลม่วง 7 + หินเขียว 10
+REFILL_BY_COUNT = False                # ยังไม่เชื่อเลขที่อ่านจนกว่าจะเทียบกับภาพจริงขนาดเต็ม: ตอนนี้หยิบเมื่อของหมดจากกระเป๋าเท่านั้น
+REFILL = (("use_food", "อาหาร", 6), ("use_crystal", "คริสตัลม่วง", 21), ("use_orb", "หินเขียว", 30))
+BOX_ZONE = (575, 105, 985, 700)        # ช่องของในกล่อง (ขวา)
 OPEN_TPL_THR = 0.60
 MYBAG_TPL_THR = 0.60
 CLOSE_X = (1182, 26)                   # ปุ่ม X ขาวมุมขวาบน ปิดหน้าต่างกล่อง
@@ -2951,6 +2956,43 @@ def find_ore_slot(fr, name, roi, thr):
             return float(v), x1 + lx + tw // 2, y1 + ly + th // 2
         r[max(0, ly - th // 2):ly + th // 2 + 1, max(0, lx - tw // 2):lx + tw // 2 + 1] = -1.0      # สีไม่ตรง: ข้ามช่องนี้
     return None
+
+
+_COUNT_T = [None]
+
+
+def read_count(fr, m):
+    """refill1: อ่านจำนวนมุมขวาล่างของช่องที่ find_ore_slot เจอ (m = คะแนน, x, y) -> จำนวน | None ถ้าอ่านไม่ชัด"""
+    if _COUNT_T[0] is None:
+        _COUNT_T[0] = np.load(os.path.join(HOME_ICON_DIR, "count_digits.npy"))
+    x0, y0 = m[1] - 33 * fr.sx, m[2] - 25 * fr.sy                  # มุมซ้ายบนของช่อง (ขนาดอ้างอิง 66x70)
+    a, b = max(0, int(round(x0 - 4 * fr.sx))), max(0, int(round(y0 + 38 * fr.sy)))
+    sub = fr.img[b:int(round(y0 + 74 * fr.sy)), a:int(round(x0 + 70 * fr.sx))]
+    if sub.size == 0:
+        return None
+    g = cv2.cvtColor(cv2.resize(sub, (74, 36), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY).astype(np.float32)
+    R_ = [cv2.matchTemplate(g, t.astype(np.float32), cv2.TM_CCOEFF_NORMED) for t in _COUNT_T[0]]      # แถว 20 x กว้าง 13
+    R_ = np.stack(R_)
+    # หลักหน่วย: ขอบขวาคงที่ (x = 59 ของช่อง) ยอมคลาด 3px
+    best = None
+    for dy in range(4, 15):
+        for x in range(48, 55):
+            v = R_[:, dy, x].max() if dy < R_.shape[1] and x < R_.shape[2] else -1
+            if best is None or v > best[0]:
+                best = (float(v), dy, x)
+    if best is None or best[0] < COUNT_THR:
+        return None
+    _, dy, x = best
+    out = str(int(R_[:, dy, x].argmax()))
+    for _ in range(2):                                             # ช่องหนึ่งเก็บได้ไม่เกิน 999 = 3 หลัก
+        x -= 11
+        if x < 1:
+            break
+        w = R_[:, max(0, dy - 1):dy + 2, x - 1:x + 2]
+        if float(w.max()) < COUNT_THR:
+            break
+        out = str(int(np.unravel_index(int(w.argmax()), w.shape)[0])) + out
+    return int(out)
 
 
 def find_box_label(fr, names=BOX_NAMES, scene=True):
@@ -3557,6 +3599,37 @@ class RockLoop:
                 return None
         return None
 
+    def _refill(self):
+        """refill1: หน้าต่างกล่องเปิดอยู่ ฝากแร่แล้ว -> ของใช้ชิ้นไหนใกล้หมด กดหยิบจากกล่อง (ฝั่งขวา) 1 ช่อง"""
+        fr = self.frame(guard=False, fast=True)
+        for zn, z in (("bag", BAG_ZONE), ("box", BOX_ZONE)):      # ภาพขนาดจริงไว้ตรวจเลข
+            x1, y1, x2, y2 = fr.box(z)
+            save_event("count_" + zn, type("Crop", (), {"img": fr.img[max(0, y1):y2, max(0, x1):x2]})())
+        for icon, name, low in REFILL:
+            have = None
+            for _ in range(2):                                   # อ่านซ้ำ กันข้อความลอยบัง
+                fr = self.frame(guard=False, fast=True)
+                m = find_ore_slot(fr, icon, BAG_ZONE, ORE_TPL_THR)
+                have = read_count(fr, m) if m else 0
+                if have is not None and have >= low:
+                    break
+                nap(0.8)
+            log(f"[หยิบของ] {name} ในกระเป๋า {have} (หยิบเมื่อน้อยกว่า {low})")
+            if have is None or have >= low or (have > 0 and not REFILL_BY_COUNT):
+                continue
+            b = find_ore_slot(fr, icon, BOX_ZONE, ORE_TPL_THR)
+            if not b:
+                ui(f"⚠️ {name}ใกล้หมด (เหลือ {have}) และในกล่องไม่มี")
+                save_event("refill_none", fr)
+                continue
+            self.dev.tap(b[1], b[2])
+            nap(1.2)
+            fr = self.frame(guard=False, fast=True)
+            m = find_ore_slot(fr, icon, BAG_ZONE, ORE_TPL_THR)
+            now = read_count(fr, m) if m else 0
+            ui(f"📥 หยิบ{name}จากกล่อง (เดิม {have} → {now if now is not None else '?'})")
+            save_event("refill", fr)
+
     def deposit_home(self):
         """ถึงบ้านแล้ว: กดรูปมือ (กล่องอยู่ใกล้จุดวาร์ป) -> ถ้าไม่ขึ้นค่อยหมุนหาป้ายกล่องแล้วเดินเข้าไป -> Open the box
         -> กดแร่ทีละช่อง (ภาพเปลี่ยนทุกครั้งที่กด) -> กด X -> กลับไปจุดขุด -> True | False = ทำไม่สำเร็จ (บอทหยุด แจ้งผู้ใช้)"""
@@ -3635,6 +3708,12 @@ class RockLoop:
             nap(0.8)
         ui(f"📦 ย้ายแร่เข้ากล่อง {moved} ช่อง")
         save_event("home_deposit", self.frame(guard=False, fast=True))
+        try:
+            self._refill()
+        except Stop:
+            raise
+        except Exception as e:
+            log(f"[หยิบของ] พลาด {e!r}")
         for _ in range(3):
             fr = self.frame(guard=False, fast=True)
             d.tap(int(CLOSE_X[0] * fr.sx), int(CLOSE_X[1] * fr.sy))
