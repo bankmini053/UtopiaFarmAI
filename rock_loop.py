@@ -1738,8 +1738,8 @@ PET_KEEP_SEC = 30.0            # สู้จบแล้วปล่อยส�
 def pet_state(fr):
     """'on' = เรียกออกมาแล้ว (วงแหวนฟ้า) | 'ready' = กดเรียกได้ | None = ไม่มีปุ่ม/กำลังพัก"""
     cx, cy = PET_BTN[0] * fr.sx, PET_BTN[1] * fr.sy
-    y0, x0 = max(0, int(cy - 42)), max(0, int(cx - 42))
-    sub = fr.img[y0:int(cy + 43), x0:int(cx + 43)]
+    y0, x0 = max(0, int(cy - 54)), max(0, int(cx - 54))
+    sub = fr.img[y0:int(cy + 55), x0:int(cx + 55)]
     if sub.size == 0:
         return None
     hsv = cv2.cvtColor(sub, cv2.COLOR_BGR2HSV)
@@ -1749,7 +1749,9 @@ def pet_state(fr):
     ang = (np.degrees(np.arctan2(yy - cy, xx - cx)) // 15).astype(int)
     band = (d >= 29) & (d <= 40)
     on = [bool((cyan & band & (ang == a)).any()) for a in range(-7, 7)]          # ครึ่งขวา ไม่โดนขอบจอตัด
-    if sum(on) >= 11:
+    side = xx - cx >= -20
+    inn, out = side & (d >= 15) & (d <= 25), side & (d >= 45) & (d <= 52)       # pet3: วงฟ้าจริง = ข้างในและข้างนอกวงไม่ฟ้า (หลังคาฟ้าในบ้านเคยถูกอ่านเป็นวง แล้วกดเรียกผิดที่)
+    if sum(on) >= 11 and cyan[inn].mean() < 0.25 and (not out.any() or cyan[out].mean() < 0.35):
         return "on"
     g = hsv[..., 2].astype(np.float32)
     white = (g >= 190) & (hsv[..., 1] <= 110)
@@ -3337,7 +3339,8 @@ class RockLoop:
                 if k == 0:
                     self.dev.hold(x, y, 150)
                 else:
-                    self.dev.tap(x, y)
+                    self.dev.joystick(random.choice((-1, 1)) * 0.6, 1, 600)      # pet3: เกมขึ้น "Summoning failed. Change locations" = ที่ตรงนั้นแคบ -> ขยับก่อนกดซ้ำ
+                    self.dev.hold(x, y, 150)
                 t0 = time.time()
                 while time.time() - t0 < 2.2:
                     nap(0.35)
