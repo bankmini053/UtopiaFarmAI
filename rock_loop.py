@@ -3331,6 +3331,14 @@ class RockLoop:
         fr = self.dev.grab()
         if fr is None:
             raise Stop("จับภาพหน้าจอไม่ได้ (เช็คสิทธิ์รูท / su)")
+        for _ in range(3):                                       # climb2: เดินตามพิกัด (fast) ไม่ผ่านยาม เลยค้างบนต้นไม้ให้มอนตี 40 วิ (26 ธ.ค. 00:20) -> ลงจากต้นก่อนเสมอ
+            if getattr(self, "_fighting", False) or sword_present(fr)[0] or not climbing(fr):
+                break
+            hp0 = getattr(self, "_php", None)                    # จำเลือดก่อนปีนไว้ ลงมาแล้วเลือดลด = ตีสวนทันที
+            if not self._climb_down(fr):
+                break
+            fr = self.dev.grab() or fr
+            self._php = hp0
         self.fr = fr
         self._watch_fight(fr)
         self._watch_hunger(fr)
