@@ -5095,6 +5095,16 @@ class RockLoop:
                         bx = read_target_bar(frx)
                         if not (bx["engaged"] and bx["hp"] > 0.05):
                             break
+                        try:                                          # chick1: เป้าที่ค้างอยู่ต้องเป็นแร่ (เดิมตีไก่ที่เดินมาข้างแร่วน 2 นาที 25 ธ.ค. 19:43)
+                            nmx = read_target_name(frx, bx)
+                            if name_verdict(nmx, self.period) == "bad":
+                                ui(f"🐔 เป้าไม่ใช่แร่ ({nmx[:18]}) → ไปหาแร่ก้อนอื่น")
+                                self._equip_t = time.time()
+                                break
+                        except (Stop, AreaOut):
+                            raise
+                        except Exception as e:
+                            log(f"[ตี] อ่านชื่อเป้าพลาด {e!r}")
                         ui(f"⛏ ยังไม่แตก (แร่ยังมีเลือด {bx['hp'] * 100:.0f}%) → ตีต่อ")
                         end = self.chop_until_empty()
                         if end not in ("empty", "gone"):
