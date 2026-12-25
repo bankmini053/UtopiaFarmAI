@@ -29,6 +29,7 @@ COMPARE_FILE = os.path.join(R.DEBUG_DIR, f"{ORE}_runs.csv")
 OLD_FILES = {"ore_memory.json": MEM_FILE, "learn_stats.json": STATS_FILE, "learn_compare.csv": COMPARE_FILE}   # ชื่อเดิม: ย้ายมาใช้ต่อ
 
 LEFT_KEEP = 1800.0        # จำว่า "ยังมีแร่เหลือ" ไว้นานเท่านี้ (วินาที) เก่ากว่านี้ถือว่าไม่แน่ใจ
+EDGE_X = 6356             # จุดแร่ที่ x ต่ำกว่านี้ชิดเขตเมือง (6346) ไม่เดินไปหาเอง (ถ้าผ่านไปเจอยังตีได้)
 LEFT_BONUS = 3.0          # คะแนนพิเศษของจุดที่ยังมีแร่เหลือ
 
 SPOT_MERGE = 6.0          # จุดที่ห่างกันไม่เกินนี้ (หน่วยพิกัด) = จุดแร่เดียวกัน
@@ -196,7 +197,20 @@ class IronOre(R.RockLoop):
             c = None
         return c or pt[0]
 
+    def return_pt(self, default):
+        """หลุดไปทางเมือง: กลับไปจุดที่แร่น่าจะเกิดแล้ว ฝั่งตะวันออกของดงแร่ (ไม่กลับไปขอบเขตเดิมแล้วหลุดซ้ำ)"""
+        t = _now()
+        c = [s for s in self.mem.spots if s["x"] >= default[0] + 4 and math.hypot(s["x"] - default[0], s["y"] - default[1]) <= 35
+             and (self.mem.has_left(s) or (t - s.get("last", 0.0) >= self.mem.respawn_wait() and t >= s.get("rest", 0.0)))]
+        if not c:
+            return default
+        s = max(c, key=lambda z: self.mem.score(z) + (LEFT_BONUS if self.mem.has_left(z) else 0.0))
+        self._visit = s
+        return s["x"], s["y"]
+
     def _ok_area(self, c):
+        if self.search_pt and self.search_pt[0] >= EDGE_X and c[0] < EDGE_X:      # ติดขอบเขตเมือง: ไปแล้วมักหลุดเข้าเขตต้องห้าม
+            return False
         try:
             return R.area_state(c, self.search_pt)[0] == 0
         except Exception:
