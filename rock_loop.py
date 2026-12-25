@@ -3024,14 +3024,16 @@ def read_count(fr, m):
     d, y, x = np.unravel_index(int(q.argmax()), q.shape)
     y, x, out = y + 3, x + 49, str(int(d))
     for k in (1, 2):                                               # ช่องหนึ่งไม่เกิน 999 = 3 หลัก
-        x2 = int(round(x - 11.2 * k))
-        w = R_[:, max(0, y - 1):y + 2, x2 - 1:x2 + 2]
+        x2 = int(round(x - 11.2))                                # cnt6: ยอมคลาด 2px และยึดตำแหน่งหลักที่เพิ่งเจอ (เดิมคลาดสะสม อ่าน 63 เป็น 53, 339 เป็น 39)
+        w = R_[:, max(0, y - 1):y + 2, x2 - 2:x2 + 3]
         v = float(w.max())
         if v < COUNT_NONE or (k == 2 and v < 0.62):            # cnt5: ลายคริสตัลเหมือนเลข 3 (0.54) อ่าน 81 เป็น 381; หลักร้อยจริงได้ >= 0.7
             break                                                  # ไม่มีเลขหลักนี้แน่นอน
-        if v < COUNT_THR:
+        if v < 0.48:
             return None                                            # ก้ำกึ่ง: ไม่เดา (อ่าน 152 เป็น 2 จะหยิบของเกิน)
-        out = str(int(np.unravel_index(int(w.argmax()), w.shape)[0])) + out
+        dd, _, ox = np.unravel_index(int(w.argmax()), w.shape)
+        x = x2 - 2 + int(ox)
+        out = str(int(dd)) + out
     return int(out)
 
 
