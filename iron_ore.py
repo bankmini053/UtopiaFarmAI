@@ -246,7 +246,7 @@ class IronOre(R.RockLoop):
 
     def next_ore_pt(self, default):
         """กลับจากบ้าน: ไปจุดที่ยังมีแร่เหลือก่อน ไม่มีก็ไปจุดปกติ"""
-        s = self.mem.pick_left(R.HOME_WARP_PT, self._ok_area)
+        s = self.mem.pick_left(R.HOME_WARP_PT, lambda p: p[0] >= NEAR_TOWN_X and self._ok_area(p))      # back1: ข้ามจุดชิดบ้าน (22:59 ไปหมุนหาข้างบ้าน 35 วิ ไม่มีแร่)
         if s is None:
             return default
         R.ui(f"🧠 ไปจุดที่ยังมีแร่เหลือ {s['x']},{s['y']} (เห็นอีก {s['left']} ก้อน)")
