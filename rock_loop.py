@@ -1699,7 +1699,7 @@ def find_hand(fr):
 
 FIGHT_ENABLED = True          # โดนมอนสเตอร์ตี (เลือดตัวละครลด) -> ตีสวนด้วยปุ่มดาบเลย (มอนตายง่าย)
 FIGHT_DROP = 0.05             # เลือดตัวละครลดเกินเท่านี้ระหว่างอ่าน 2 ครั้ง = โดนตี
-PANIC_HP = 0.20                # panic1: เลือดต่ำกว่านี้ = ใกล้ตาย -> กดปุ่มโฮมของเครื่องทันที แล้วหยุดบอท (ผู้ใช้สั่ง)
+PANIC_HP = 0.30                # panic1: เลือดต่ำกว่านี้ = ใกล้ตาย -> กดปุ่มโฮมของเครื่องทันที แล้วหยุดบอท (ผู้ใช้สั่ง)
 SAFE_STOPS = ("ผู้ใช้สั่งหยุด", "กลับบ้านสำเร็จ", "กลับบ้านแล้ว")   # หยุดแบบปกติ/ปลอดภัยแล้ว: ไม่ต้องกดโฮม
 FLEE_HP = 0.50                 # เลือดต่ำกว่านี้และยังโดนตี -> เลิกสู้ วิ่งหนีให้พ้นก่อน แล้วค่อยกดหินวาร์ป (โดนตีตอนร่าย = วาร์ปถูกขัด)
 FLEE_MAX_SEC = 150
@@ -3196,8 +3196,11 @@ class RockLoop:
         while time.time() - t0 < FLEE_MAX_SEC:
             a = math.radians(legs[i % len(legs)])
             i += 1
-            self.dev.joystick(math.sin(a), -math.cos(a), 3500)
-            f, cur = look()
+            for _ in range(2):                                   # panic2: ดูเลือดกลางทางด้วย ไม่รอจนวิ่งครบ 3.5 วิ
+                self.dev.joystick(math.sin(a), -math.cos(a), 1750)
+                f, cur = look()
+                if f is None or cur < PANIC_HP:
+                    break
             if f is None:
                 raise Stop("หนีไม่ทัน: ปุ่มดาบหาย (ตัวละครอาจล้ม)")
             if cur < PANIC_HP:
