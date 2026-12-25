@@ -3331,12 +3331,39 @@ class RockLoop:
                 if want:
                     log(f"[สัตว์เลี้ยง] สถานะ {st} ไม่กด")
                 return
-            self.dev.tap(int(PET_BTN[0] * fr.sx), int(PET_BTN[1] * fr.sy))
+            x, y = int(PET_BTN[0] * fr.sx), int(PET_BTN[1] * fr.sy)
             save_event("pet_call" if want else "pet_off", fr)
+            for k in range(2):                                   # pet2: กดแล้วดูว่าขึ้นวงฟ้าจริงไหม (26 ธ.ค. 08:26 แตะสั้นๆ แล้วฟันดาบทันที สัตว์เลี้ยงไม่ออก)
+                if k == 0:
+                    self.dev.hold(x, y, 150)
+                else:
+                    self.dev.tap(x, y)
+                t0 = time.time()
+                while time.time() - t0 < 2.2:
+                    nap(0.35)
+                    g = self.dev.grab()
+                    s2 = pet_state(g) if g is not None else st
+                    if (want and s2 == "on") or (not want and s2 != "on"):
+                        ui(f"🐿 {'ออกมาแล้ว' if want else 'เก็บแล้ว'} (กด {k + 1} ครั้ง {time.time() - t0:.1f} วิ)")
+                        save_event("pet_ok", g)
+                        return
+                    if want and (player_hp(g) or 1.0) < FLEE_HP:
+                        return
+                save_event("pet_fail", g)
+                log(f"[สัตว์เลี้ยง] กดครั้งที่ {k + 1} แล้วสถานะยัง {s2}")
+            ui("🐿 กดแล้วสัตว์เลี้ยงไม่ตอบสนอง" )
         except Stop:
             raise
         except Exception as e:
             log(f"[สัตว์เลี้ยง] พลาด {e!r}")
+
+    def _pet_try(self):
+        """pet2: ลองเรียกหนึ่งครั้งตอนเริ่มรัน (ไม่ได้สู้อยู่) ให้รู้ว่าปุ่มใช้ได้จริง แล้ว _pet_tidy เก็บให้เอง"""
+        if getattr(self, "_pet_tested", False):
+            return
+        self._pet_tested = True
+        self._pet_until = time.time() + 12.0
+        self._pet(True)
 
     def _pet_tidy(self, fr):
         """ไม่ได้สู้แล้วเกิน PET_KEEP_SEC และวงแหวนฟ้ายังอยู่ -> เก็บ (เช็กทุก 5 วิ)"""
@@ -3344,6 +3371,8 @@ class RockLoop:
         if getattr(self, "_fighting", False) or now < getattr(self, "_pet_until", 0.0) or now < getattr(self, "_pet_chk", 0.0):
             return
         self._pet_chk = now + 5.0
+        if len(getattr(self, "stats", {})) and self.stats.get("เก็บ", 0) >= 1:
+            self._pet_try()
         if pet_state(fr) == "on" and sword_present(fr)[0]:
             self._pet(False)
 
