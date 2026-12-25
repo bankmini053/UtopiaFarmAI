@@ -2886,6 +2886,7 @@ TURN_K_FILE = os.path.join(DEBUG_DIR, "turn_k.json")   # iron1: อัตรา�
 FACE_MIN_DEG = 12                      # เป้าเบี่ยงน้อยกว่านี้ไม่ต้องหันจอ
 MINE_PT = (6370, 13437)                # กลางดงแร่ (ใช้เมื่อเริ่มรันจากที่บ้าน จะได้ไม่วนหาแร่ข้างบ้าน)
 HOME_WARP_PT = (6339, 13453)           # จุดที่หินวาร์ปพามา
+HOME_EXIT_PT = (6347, 13444)           # exit1: เชิงบันไดหน้าบ้าน (กล่องอยู่บนบันได มีกำแพงสองข้าง) ลงมาตรงนี้ก่อนค่อยไปดงแร่
 _HOME_TPL = {}
 
 
@@ -3611,6 +3612,7 @@ class RockLoop:
         if not self.search_pt or math.hypot(self.search_pt[0] - HOME_WARP_PT[0], self.search_pt[1] - HOME_WARP_PT[1]) < 20:
             self.search_pt = MINE_PT
         self._last_prog_t = time.time()
+        self.fast_walk(HOME_EXIT_PT, 4, 7, first_ms=1200)        # exit1: ลงบันไดก่อน (ก้าวทดสอบสั้น กันเดินเข้าบ้าน)
         if not self.fast_walk(self.next_ore_pt(self.search_pt), 10, 10):
             self._return_home("ฝากแร่เสร็จ กลับจุดขุด", count=False)
         self._last_prog_t = time.time()
@@ -3712,7 +3714,7 @@ class RockLoop:
             self.dev.joystick(dx, dy, ms)
             self.frame(guard=False, fast=True)
 
-    def fast_walk(self, target, tol=7, max_steps=6):
+    def fast_walk(self, target, tol=7, max_steps=6, first_ms=2200):
         """เดินไปพิกัด (อ่านพิกัด 1 ครั้งต่อก้าว)  -> True ถึงแล้ว | False ไม่ถึง
         1) รอเลขพิกัดนิ่งแล้วอ่าน  2) ยังไม่รู้ทิศจอ: เดินหน้าสั้นๆ ดูว่าเลขเปลี่ยนไปทางไหน  3) หันจอไปทางเป้า
         4) เดินตรงไป  5) หยุดรอเลขตามทัน เช็กซ้ำ แก้ทิศ/อัตราหมุนจากผลจริง  6) เลขแทบไม่ขยับ = ติดของ -> ถอย เลี่ยงข้าง
@@ -3740,7 +3742,7 @@ class RockLoop:
                 return True
             turned = 0.0
             if f is None:
-                cmd, ms = complex(1, 0), 2200                    # เดินหน้าสั้นๆ เพื่อรู้ทิศจอ
+                cmd, ms = complex(1, 0), first_ms                    # เดินหน้าสั้นๆ เพื่อรู้ทิศจอ
             else:
                 f, turned = self._face(d, f)
                 cmd = d / f                                      # เศษมุมที่เหลือ (หรือกล้องหมุนไม่ได้) ชดเชยด้วยจอย
