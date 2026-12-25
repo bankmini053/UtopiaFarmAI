@@ -2150,8 +2150,46 @@ def read_coords_once(fr):
     return c
 
 
+# digits1: เลขพิกัดเป็นตัวอักษรกว้างเท่ากัน อยู่ตำแหน่งเดิมเสมอ -> เทียบรูปเลข 0-9 ตรงช่องเลย (~10-30 มิลลิวินาที แทน tesseract 27 ครั้ง ~8 วิ)
+DIGIT_CX = (5.9, 18.3, 30.7, 43.1, 67.4, 79.8, 92.2, 104.6, 117.0)      # กลางช่องเลขทั้ง 9 ตัวใน ROI 146x32
+DIGIT_MIN, DIGIT_MARGIN = 0.80, 0.04       # คะแนนต่ำสุด/ห่างจากอันดับสองของทุกหลัก (ภาพจริง 15 ภาพ: >= 0.85 / >= 0.07) ไม่ถึง = ใช้ OCR เดิม
+_DIGITS = [None]
+
+
+def read_coords_fast(fr):
+    """-> (x, y) หรือ None (ไม่มั่นใจ)"""
+    try:
+        if _DIGITS[0] is None:
+            _DIGITS[0] = np.load(os.path.join(BASE_DIR, "icons", "coord_digits.npy"))
+        roi = fr.crop(LAYOUT_ROI["C"]["coords"])
+        if roi is None or roi.size == 0:
+            return None
+        S, hw, pad = 4, 6.2, 8
+        g = cv2.resize(roi, (146 * S, 32 * S), interpolation=cv2.INTER_CUBIC).min(axis=2)
+        th = cv2.morphologyEx(g, cv2.MORPH_TOPHAT, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (17, 17))).astype(np.float32)
+        q = np.pad(th, 40)
+        w, out = int(2 * hw * S), ""
+        for cx in DIGIT_CX:
+            x0 = 40 + int(round((cx - hw) * S)) - pad
+            c = q[40 + 5 * S - pad:40 + 26 * S + pad, x0:x0 + w + 2 * pad]
+            sc = [float(cv2.matchTemplate(c, t, cv2.TM_CCOEFF_NORMED).max()) for t in _DIGITS[0]]
+            o = np.argsort(sc)[::-1]
+            if sc[o[0]] < DIGIT_MIN or sc[o[0]] - sc[o[1]] < DIGIT_MARGIN:
+                return None
+            out += str(int(o[0]))
+        x, y = int(out[:4]), int(out[4:])
+        return (x, y) if x >= 1000 and y >= 10000 else None
+    except Exception as e:
+        log(f"[พิกัด] อ่านแบบเร็วพลาด {e!r}")
+        return None
+
+
 def _read_coords_raw(fr):
     """อ่านพิกัด 'x, y': (1) อ่านทีละตัวเลขแล้วโหวต (2) ทั้งบรรทัดหลายแบบแล้วโหวต -> (x, y) หรือ None"""
+    c = read_coords_fast(fr)
+    if c:
+        _LAST_LAYOUT[0] = "C"
+        return c
     if not HAS_TESS:
         return None
     for lay in layouts_to_try():
