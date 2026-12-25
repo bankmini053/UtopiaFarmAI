@@ -1509,7 +1509,7 @@ def pickaxe_state(fr):
     if red >= 4:
         return "broken"
     if orange >= 5:
-        return "low"                                         # แถบส้ม = ความทนทานใกล้หมด ซ่อมก่อนจะกลายเป็นมือเปล่า
+        return "ok"                                          # pick3: แถบเป็นเขียวจนหมดแล้วค่อยแดง ไม่มีสีส้มจริง (ส้มที่นับได้ = หญ้าเหลืองหลังช่องโปร่งใส)
     if green + orange + red < 3 and float(V.mean()) > 40:
         return "empty"                                       # ไม่มีแถบเลย = ความทนทาน 0
     return "unknown"
@@ -3984,8 +3984,9 @@ class RockLoop:
     def repair_pickaxe(self):
         """ขวานแดง: กดช่องขวาน -> รอหน้าต่างซ่อมขึ้น -> กด Fix -> รอ -> กด Equip Now (ตำแหน่งปุ่มเดียวกัน) -> ปิดถ้ายังค้าง"""
         d = self.dev
-        if time.time() < getattr(self, "_low_skip_until", 0) and pickaxe_state(self.frame(guard=False, fast=True)) == "low":
+        if time.time() < getattr(self, "_low_skip_until", 0):
             return False
+        opened_any = False
         for attempt in range(REPAIR_MAX_FAILS):
             ui(f"🔧 ขวานแดง ซ่อม ({attempt + 1}/{REPAIR_MAX_FAILS})")
             fr = self.frame(guard=False, fast=True)
@@ -3996,7 +3997,8 @@ class RockLoop:
                     nap(REPAIR_WAIT / 2)
                     fr = self.frame(guard=False, fast=True)
                     if repair_dialog_open(fr):
-                        opened = True
+                        opened = opened_any = True
+                        self._noopen_n = 0
                         break
                 if opened:
                     break
@@ -4019,11 +4021,12 @@ class RockLoop:
             if pickaxe_state(fr) not in ("broken", "low", "empty"):
                 ui("🔧 ซ่อมขวานแล้ว")
                 return True
-        st_now = pickaxe_state(self.frame(guard=False, fast=True))
-        if st_now == "low":                                      # แค่ส้ม ยังไม่พัง เกมไม่เปิดหน้าซ่อม -> ตีต่อ ไม่ต้องหยุด
-            ui("🔧 ขวานแค่ส้ม ยังซ่อมไม่ได้ → ตีต่อไปก่อน")
-            self._low_skip_until = time.time() + 90
-            return False
+        if not opened_any:                                       # pick3: หน้าต่างซ่อมไม่ขึ้นเลย = เกมถือว่าขวานยังไม่พัง (อ่านสีผิด) -> ตีต่อ ไม่หยุดบอท
+            self._noopen_n = getattr(self, "_noopen_n", 0) + 1
+            if pickaxe_state(self.frame(guard=False, fast=True)) == "ok" or self._noopen_n < 3:
+                ui("🔧 หน้าต่างซ่อมไม่ขึ้น = ขวานยังไม่พัง → ตีต่อ")
+                self._low_skip_until = time.time() + 60
+                return False
         raise Stop("ซ่อมขวานไม่สำเร็จ (ไม้ไม่พอ?)")
 
     def leave(self, rock, why):
