@@ -3027,7 +3027,7 @@ def read_count(fr, m):
         x2 = int(round(x - 11.2 * k))
         w = R_[:, max(0, y - 1):y + 2, x2 - 1:x2 + 2]
         v = float(w.max())
-        if v < COUNT_NONE:
+        if v < COUNT_NONE or (k == 2 and v < 0.62):            # cnt5: ลายคริสตัลเหมือนเลข 3 (0.54) อ่าน 81 เป็น 381; หลักร้อยจริงได้ >= 0.7
             break                                                  # ไม่มีเลขหลักนี้แน่นอน
         if v < COUNT_THR:
             return None                                            # ก้ำกึ่ง: ไม่เดา (อ่าน 152 เป็น 2 จะหยิบของเกิน)
