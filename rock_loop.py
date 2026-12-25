@@ -3181,6 +3181,28 @@ class RockLoop:
         except Exception as e:
             log(f"[โฮม] กดไม่สำเร็จ {e!r}")
 
+    def stand_guard(self, max_h=8.0):
+        """guard1: บอทหยุดเองแต่เกมยังเปิด (อยู่บ้าน/ฝากไม่ได้) -> ยืนเฝ้า กินเมื่อหิว ตีสวนเมื่อโดนตี เลือดใกล้หมดค่อยกดโฮม
+        (26 ธ.ค. หยุดแล้วไม่มีใครกินให้ ตัวละครตาย 2 ครั้ง) จบเมื่อผู้ใช้สั่งหยุด / มองไม่เห็นเกมนาน 2 นาที"""
+        ui("🛡 หยุดขุดแล้ว ยืนเฝ้าตัวละครไว้ (กินเอง ตีสวน เลือดใกล้หมดกดออก)")
+        t0 = seen = time.time()
+        esc = 0
+        while time.time() - t0 < max_h * 3600:
+            self._fighting = self._eating = False
+            try:
+                fr = self.frame(guard=False, fast=True)
+                if sword_present(fr)[0]:
+                    seen = time.time()
+                elif time.time() - seen > 120:
+                    ui("🛡 มองไม่เห็นหน้าเกมปกติ 2 นาที → เลิกเฝ้า")
+                    return
+            except Stop as e:
+                if "กลับบ้านสำเร็จ" in str(e) and esc < 3:        # หนีมอนกลับบ้านได้ เฝ้าต่อ
+                    esc += 1
+                    continue
+                raise
+            nap(2.0)
+
     def false_alarm(self, reason):
         """home2: ก่อนกดโฮมเพราะบอทหยุด ดูภาพจริงซ้ำ 5 ภาพ ถ้าเกมปกติ เลือดดี และปัญหาที่ว่าไม่มีจริง -> True (ทำงานต่อได้)"""
         kind = ("pick" if "ซ่อมขวาน" in reason else "food" if "อาหารหมด" in reason
@@ -5838,6 +5860,12 @@ def main():
         if not any(k in str(e) for k in SAFE_STOPS):             # หยุดเพราะมีปัญหา: ออกจากหน้าเกมให้ด้วย
             save_event("problem", getattr(dev, "last", None))
             bot.press_home("บอทหยุดเพราะมีปัญหา")
+        elif "ผู้ใช้สั่งหยุด" not in str(e) and not args.image and not getattr(bot, "_homed", False):
+            save_event("problem", getattr(dev, "last", None))
+            try:
+                bot.stand_guard()
+            except Stop as e2:
+                ui(f"⏹ เลิกเฝ้า: {e2}")
     except KeyboardInterrupt:
         ui("⏹ หยุด (Ctrl+C)")
     QUIET = False
