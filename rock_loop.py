@@ -2904,6 +2904,8 @@ FACE_MIN_DEG = 12                      # เป้าเบี่ยงน้อ
 MINE_PT = (6370, 13437)                # กลางดงแร่ (ใช้เมื่อเริ่มรันจากที่บ้าน จะได้ไม่วนหาแร่ข้างบ้าน)
 HOME_WARP_PT = (6339, 13453)           # จุดที่หินวาร์ปพามา
 HOME_EXIT_PT = (6347, 13444)           # exit1: เชิงบันไดหน้าบ้าน (กล่องอยู่บนบันได มีกำแพงสองข้าง) ลงมาตรงนี้ก่อนค่อยไปดงแร่
+HOUSE_BACK = (6325, 13461, 6351, 13500)   # exit2: ด้านหลัง/ข้างบ้าน (x1,y1,x2,y2) เดินตรงไปทุ่งแร่จะชนกำแพงบ้านวนไม่ออก (25 ธ.ค. 18:19)
+HOUSE_BACK_VIA = (6366, 13478)            # ต้องอ้อมไปทางตะวันออกจุดนี้ก่อน
 _HOME_TPL = {}
 
 
@@ -3861,6 +3863,16 @@ class RockLoop:
                 return False
             d = tgt - pos
             log(f"[เดินเร็ว] ก้าว {step + 1}: ({pos.real:.0f},{pos.imag:.0f}) -> ({tgt.real:.0f},{tgt.imag:.0f}) ห่าง {abs(d):.0f}")
+            hb = HOUSE_BACK
+            if hb[0] <= pos.real <= hb[2] and hb[1] <= pos.imag <= hb[3] and not getattr(self, "_via", False) \
+                    and tuple(target) != HOUSE_BACK_VIA and tgt.imag < hb[1] + 5:
+                ui("🏠 อยู่หลังบ้าน → อ้อมไปทางตะวันออกก่อน")
+                self._via = True
+                try:
+                    self.fast_walk(HOUSE_BACK_VIA, 7, 9, first_ms=1500)
+                    return self.fast_walk(target if target[0] > 6352 else MINE_PT, max(tol, 7), 9)
+                finally:
+                    self._via = False
             if abs(d) <= tol:
                 return True
             turned = 0.0
