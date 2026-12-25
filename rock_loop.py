@@ -3282,6 +3282,7 @@ class RockLoop:
             ui(f"👹 โดนตี เลือด {prev * 100:.0f}%→{hp * 100:.0f}% → ตีสวน")
             t0 = t_hit = time.time()
             last = hp
+            miss, moves, tb0, side = 0, 0, None, random.choice((-1, 1))      # fight2: ตีอยู่แต่เลือดเป้าไม่ลดเลย = ดาบยังล็อกแร่ ไม่โดนมอน
             while time.time() - t0 < FIGHT_MAX_SEC:
                 f2 = self.dev.grab()
                 if f2 is None:
@@ -3298,6 +3299,19 @@ class RockLoop:
                     last = cur
                 if time.time() - t_hit > FIGHT_QUIET_SEC:
                     break
+                try:
+                    tb = read_target_bar(f2)
+                    th = tb["hp"] if tb["engaged"] else None
+                except Exception:
+                    th = None
+                miss = miss + 1 if (th is None or tb0 is None or th >= tb0 - 0.02) else 0
+                tb0 = th
+                if miss >= 3 and moves < 5 and time.time() - t_hit < 2.5:
+                    miss, moves = 0, moves + 1
+                    ui("👹 ตีไม่โดนมอน (ดาบยังล็อกแร่) → ขยับออกจากแร่แล้วตีใหม่")
+                    self.dev.joystick(side, 0.7, 800)
+                    side = -side if moves % 2 == 0 else side
+                    nap(0.15)
                 self.dev.burst(*f2.A("sword"), 4)
                 nap(0.25)
             ui(f"👹 จบการสู้ (เลือดเหลือ {last * 100:.0f}%)")
