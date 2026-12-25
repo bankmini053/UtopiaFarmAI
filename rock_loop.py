@@ -3688,6 +3688,12 @@ class RockLoop:
                     break
                 nap(0.8)
             always = icon in REFILL_ALWAYS
+            seen = self.__dict__.setdefault("_cnt_seen", {})
+            if have is not None and have < low and seen.get(icon, 0) >= 3 * low:
+                log(f"[หยิบของ] {name} อ่านได้ {have} แต่รอบก่อน {seen[icon]} -> น่าจะอ่านเลขตก รอบนี้ยังไม่หยิบ")
+                have, seen[icon] = None, 0                       # cnt4: อ่าน 219 เป็น 9 แล้วหยิบมาหมด; ถ้ารอบหน้ายังอ่านได้น้อยอยู่ค่อยเชื่อ
+            elif have is not None:
+                seen[icon] = have
             log(f"[หยิบของ] {name} ในกระเป๋า {have} ({'หยิบทุกครั้งที่กล่องมี' if always else f'หยิบเมื่อน้อยกว่า {low}'})")
             if not always and (have is None or have >= low or (have > 0 and not REFILL_BY_COUNT)):
                 continue
