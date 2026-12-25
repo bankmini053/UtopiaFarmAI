@@ -31,6 +31,7 @@ OLD_FILES = {"ore_memory.json": MEM_FILE, "learn_stats.json": STATS_FILE, "learn
 LEFT_KEEP = 1800.0        # จำว่า "ยังมีแร่เหลือ" ไว้นานเท่านี้ (วินาที) เก่ากว่านี้ถือว่าไม่แน่ใจ
 EDGE_X = 6356             # จุดแร่ที่ x ต่ำกว่านี้ชิดเขตเมือง (6346) ไม่เดินไปหาเอง (ถ้าผ่านไปเจอยังตีได้)
 R.AREA_EXTRA = [(6428, 13488, 35), (6425, 13452, 38)]   # area2/area3: ทุ่งฝั่งตะวันออก (ภาพจริง 25 ธ.ค. 17:29, 18:11-18:16 แร่เยอะ แต่โดนเรียกกลับ 3 ครั้ง ครั้งละ ~1 นาที)
+NEAR_TOWN_X = 6361        # edge2: x ต่ำกว่านี้ = ชิดเมือง
 LEFT_BONUS = 3.0          # คะแนนพิเศษของจุดที่ยังมีแร่เหลือ
 
 SPOT_MERGE = 6.0          # จุดที่ห่างกันไม่เกินนี้ (หน่วยพิกัด) = จุดแร่เดียวกัน
@@ -298,6 +299,19 @@ class IronOre(R.RockLoop):
             self.mem.save()
             R.log(f"[จำจุด] ไปจุด {self._visit['x']},{self._visit['y']} แล้วไม่เจอ (พลาด {self._visit['miss']})")
             self._visit = None
+        if MEMORY_WALK and _now() >= getattr(self, "_walk_off_until", 0.0):      # edge2: หาไม่เจอตอนอยู่ชิดเมือง -> ไปทุ่งตะวันออกเลย ไม่เดินสุ่ม (เดิมเดินสุ่มเข้าเมือง เสียครั้งละ 2-4 นาที)
+            p0 = self._pos_now()
+            if p0 and self.search_pt and p0[0] < NEAR_TOWN_X <= self.search_pt[0]:
+                t0 = self.return_pt(self.search_pt)
+                R.ui(f"🧠 อยู่ชิดเมือง ({p0[0]},{p0[1]}) ไม่เห็นแร่ → ไปทุ่งตะวันออก {t0[0]},{t0[1]}")
+                self.mem.empty_here(p0)
+                try:
+                    if self.fast_walk(t0, GO_TOL, GO_MAX_STEPS):
+                        return None
+                except (R.Stop, R.AreaOut):
+                    raise
+                except Exception as e:
+                    R.log(f"[จำจุด] เดินออกจากขอบเมืองพลาด {e!r}")
         k = len(self._collect_ts)
         self._miss_n = getattr(self, "_miss_n", 0) + 1 if getattr(self, "_miss_k", None) == k else 1
         self._miss_k = k
