@@ -2887,8 +2887,9 @@ BOX_NAMES = ("locker", "sell")         # ชื่อกล่องของเ
 BAG_ZONE = (140, 105, 565, 700)        # ช่องของใน "My Bag" (ซ้าย) เท่านั้น ไม่แตะฝั่งกล่อง
 ORE_TPL_THR = 0.70
 COUNT_THR = 0.52
+COUNT_NONE = 0.42
 # refill1: ของใช้ที่ผู้ใช้ใส่กล่องไว้ให้หยิบเมื่อใกล้หมด (ไอคอน, ชื่อ, เหลือน้อยกว่านี้ = หยิบ) ซ่อมขวาน 1 ครั้ง = คริสตัลม่วง 7 + หินเขียว 10
-REFILL_BY_COUNT = False                # ยังไม่เชื่อเลขที่อ่านจนกว่าจะเทียบกับภาพจริงขนาดเต็ม: ตอนนี้หยิบเมื่อของหมดจากกระเป๋าเท่านั้น
+REFILL_BY_COUNT = True                 # เทียบกับภาพจริงขนาดเต็มแล้ว (25 ธ.ค. 18:48: 27/145/246/194 ถูกหมด) อ่านก้ำกึ่ง = ไม่หยิบ รอจนหมด
 REFILL = (("use_food", "อาหาร", 6), ("use_crystal", "คริสตัลม่วง", 21), ("use_orb", "หินเขียว", 30))
 BOX_ZONE = (575, 105, 985, 700)        # ช่องของในกล่อง (ขวา)
 OPEN_TPL_THR = 0.60
@@ -2973,26 +2974,20 @@ def read_count(fr, m):
     if sub.size == 0:
         return None
     g = cv2.cvtColor(cv2.resize(sub, (74, 36), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY).astype(np.float32)
-    R_ = [cv2.matchTemplate(g, t.astype(np.float32), cv2.TM_CCOEFF_NORMED) for t in _COUNT_T[0]]      # แถว 20 x กว้าง 13
-    R_ = np.stack(R_)
-    # หลักหน่วย: ขอบขวาคงที่ (x = 59 ของช่อง) ยอมคลาด 3px
-    best = None
-    for dy in range(4, 15):
-        for x in range(48, 55):
-            v = R_[:, dy, x].max() if dy < R_.shape[1] and x < R_.shape[2] else -1
-            if best is None or v > best[0]:
-                best = (float(v), dy, x)
-    if best is None or best[0] < COUNT_THR:
+    R_ = np.stack([cv2.matchTemplate(g, t.astype(np.float32), cv2.TM_CCOEFF_NORMED) for t in _COUNT_T[0]])
+    q = R_[:, 3:12, 49:58]                                          # หลักหน่วย: ขอบขวาคงที่ ยอมคลาดเล็กน้อย
+    if q.size == 0 or float(q.max()) < COUNT_THR:
         return None
-    _, dy, x = best
-    out = str(int(R_[:, dy, x].argmax()))
-    for _ in range(2):                                             # ช่องหนึ่งเก็บได้ไม่เกิน 999 = 3 หลัก
-        x -= 11
-        if x < 1:
-            break
-        w = R_[:, max(0, dy - 1):dy + 2, x - 1:x + 2]
-        if float(w.max()) < COUNT_THR:
-            break
+    d, y, x = np.unravel_index(int(q.argmax()), q.shape)
+    y, x, out = y + 3, x + 49, str(int(d))
+    for k in (1, 2):                                               # ช่องหนึ่งไม่เกิน 999 = 3 หลัก
+        x2 = int(round(x - 11.2 * k))
+        w = R_[:, max(0, y - 1):y + 2, x2 - 1:x2 + 2]
+        v = float(w.max())
+        if v < COUNT_NONE:
+            break                                                  # ไม่มีเลขหลักนี้แน่นอน
+        if v < COUNT_THR:
+            return None                                            # ก้ำกึ่ง: ไม่เดา (อ่าน 152 เป็น 2 จะหยิบของเกิน)
         out = str(int(np.unravel_index(int(w.argmax()), w.shape)[0])) + out
     return int(out)
 
@@ -3857,6 +3852,7 @@ class RockLoop:
         tgt = complex(*target)
         pos = rd()
         f, speed, known_speed, stuck, side = None, 0.003, False, 0, random.choice((-1, 1))
+        acc, acc_ms = 0j, 0                                  # exit3: ก้าวทดสอบสั้นๆ ได้ทีละ 2 หน่วย รวมหลายก้าวจนรู้ทิศจอ
         for step in range(max_steps):
             if pos is None:
                 log("[เดินเร็ว] อ่านพิกัดไม่ได้")
@@ -3905,6 +3901,12 @@ class RockLoop:
                 pos = rd()
                 continue
             stuck = 0
+            if f is None and abs(mv) < 3:                        # exit3: เดิมไม่เรียนทิศเลยถ้าขยับ <3 หน่วย เดินผิดทางตรงไปเรื่อยๆ จนหลุดไปหลังบ้าน
+                acc, acc_ms = acc + mv, acc_ms + ms
+                if abs(acc) >= 3:
+                    f = acc / abs(acc)
+                    speed = min(0.006, max(0.0012, abs(acc) / acc_ms))
+                continue
             if abs(mv) >= 3:                                     # ปรับทิศ/ความเร็ว/อัตราหมุนจากที่เดินได้จริง
                 fm = (mv / cmd) / abs(mv)
                 if turned and abs(turned) >= 40 and abs(mv) >= 6:
