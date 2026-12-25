@@ -3038,8 +3038,39 @@ class RockLoop:
         except Exception as e:
             log(f"[โฮม] กดไม่สำเร็จ {e!r}")
 
+    def false_alarm(self, reason):
+        """home2: ก่อนกดโฮมเพราะบอทหยุด ดูภาพจริงซ้ำ 5 ภาพ ถ้าเกมปกติ เลือดดี และปัญหาที่ว่าไม่มีจริง -> True (ทำงานต่อได้)"""
+        kind = ("pick" if "ซ่อมขวาน" in reason else "food" if "อาหารหมด" in reason
+                else "sword" if ("ปุ่มดาบ" in reason or "ปุ่มตี" in reason) else None)
+        if kind is None:
+            return False
+        good = 0
+        try:
+            for _ in range(5):
+                time.sleep(0.7)
+                g = self.dev.grab()
+                if g is None or not sword_present(g)[0] or (player_hp(g) or 0.0) < FLEE_HP:
+                    continue
+                if kind == "pick" and pickaxe_state(g) != "ok":
+                    continue
+                if kind == "food" and (bar_fill(g, "food_bar") or 0.0) <= EAT_EMPTY_FILL:
+                    continue
+                good += 1
+        except Stop:
+            return False
+        except Exception as e:
+            log(f"[โฮม] ดูซ้ำพลาด {e!r}")
+            return False
+        log(f"[โฮม] ดูซ้ำก่อนออกจากเกม ({kind}): ปกติ {good}/5 ภาพ")
+        return good >= 4
+
     def _panic(self, hp, fr=None):
         """เลือดใกล้หมด: กดโฮมก่อนอย่างอื่น แล้วค่อยเก็บภาพ/หยุด"""
+        g = self.dev.grab()                                      # home2: ดูภาพใหม่อีกครั้ง (~0.2 วิ) ถ้าเลือดไม่ได้ต่ำจริง = อ่านพลาด ไม่ออกจากเกม
+        h2 = player_hp(g) if g is not None and sword_present(g)[0] else None
+        if h2 is not None and h2 >= PANIC_HP + 0.10:
+            log(f"[โฮม] อ่านเลือด {hp:.0%} แต่ดูซ้ำได้ {h2:.0%} -> ไม่กดโฮม")
+            return
         self.press_home(f"เลือดเหลือ {hp:.0%} ใกล้ตาย")
         save_event("panic", fr)
         raise Stop(f"ใกล้ตาย (เลือด {hp:.0%}) กดปุ่มโฮมแล้ว")
@@ -5403,7 +5434,17 @@ def main():
     try:
         if not (args.no_countdown or args.image):
             countdown(COUNTDOWN_SEC, "สลับเข้าเกม Utopia: Origin ได้เลย!")
-        bot.run(args.max_rounds)
+        for again in range(4):
+            try:
+                bot.run(args.max_rounds)
+                break
+            except Stop as e:
+                if again >= 3 or any(k in str(e) for k in SAFE_STOPS) or not bot.false_alarm(str(e)):
+                    raise
+                save_event("false_alarm", getattr(dev, "last", None))
+                ui(f"🔁 จะหยุดเพราะ '{e}' แต่ดูซ้ำแล้วปกติดี → ทำต่อ ไม่ออกจากเกม")
+                bot._fighting = bot._eating = False
+                bot._eat_fail = bot._noopen_n = bot._nosword = 0
     except Stop as e:
         ui(f"⏹ หยุด: {e}")
         if not any(k in str(e) for k in SAFE_STOPS):             # หยุดเพราะมีปัญหา: ออกจากหน้าเกมให้ด้วย
