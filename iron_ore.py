@@ -32,6 +32,7 @@ LEFT_KEEP = 1800.0        # จำว่า "ยังมีแร่เหล�
 EDGE_X = 6356             # จุดแร่ที่ x ต่ำกว่านี้ชิดเขตเมือง (6346) ไม่เดินไปหาเอง (ถ้าผ่านไปเจอยังตีได้)
 R.AREA_EXTRA = [(6428, 13488, 35), (6425, 13452, 38)]   # area2/area3: ทุ่งฝั่งตะวันออก (ภาพจริง 25 ธ.ค. 17:29, 18:11-18:16 แร่เยอะ แต่โดนเรียกกลับ 3 ครั้ง ครั้งละ ~1 นาที)
 NEAR_TOWN_X = 6361        # edge2: x ต่ำกว่านี้ = ชิดเมือง
+DRY_SEC = 90.0                    # away1: ไม่ได้แร่นานเท่านี้ (วินาที) ตอนอยู่ชิดเมือง = ย้ายที่
 LEFT_BONUS = 3.0          # คะแนนพิเศษของจุดที่ยังมีแร่เหลือ
 
 SPOT_MERGE = 6.0          # จุดที่ห่างกันไม่เกินนี้ (หน่วยพิกัด) = จุดแร่เดียวกัน
@@ -289,6 +290,26 @@ class IronOre(R.RockLoop):
         except Exception:
             pass
         return d
+
+    def scan360(self):
+        """away1: วนอยู่ชิดเมืองเกิน DRY_SEC ไม่ได้แร่สักก้อน (ต้นไม้บังแร่/แร่ฝั่งเมืองเดินไม่ถึง) -> ไปทุ่งตะวันออกก่อน แล้วค่อยหา
+        (26 ธ.ค. 05:27-05:34 วนที่เดิม 7 นาทีได้ 2 ก้อน) ทำได้ครั้งเดียวต่อแร่หนึ่งก้อน"""
+        k = len(self._collect_ts)
+        dry = _now() - (self._collect_ts[-1] if k else self._t0)
+        if MEMORY_WALK and self.search_pt and dry > DRY_SEC and getattr(self, "_away_k", None) != k:
+            p0 = self._pos_now()
+            if p0 and p0[0] < NEAR_TOWN_X + 4 <= self.search_pt[0]:
+                self._away_k = k
+                t0 = self.return_pt(self.search_pt)
+                R.ui(f"🧠 {dry:.0f} วิแล้วยังไม่ได้แร่แถวขอบเมือง ({p0[0]},{p0[1]}) → ย้ายไปทุ่งตะวันออก {t0[0]},{t0[1]}")
+                self.mem.empty_here(p0)
+                try:
+                    self.fast_walk(t0, GO_TOL, GO_MAX_STEPS)
+                except (R.Stop, R.AreaOut):
+                    raise
+                except Exception as e:
+                    R.log(f"[จำจุด] ย้ายจุดพลาด {e!r}")
+        return super().scan360()
 
     # ----------------------------------------------------------------- ไม่เจอแร่ -> ไปจุดที่จำไว้
     def explore(self):
