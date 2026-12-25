@@ -3951,6 +3951,14 @@ class RockLoop:
                     return False
                 if abs(tgt - pos) <= tol:
                     continue
+                if f is None and self.cam.ok and stuck <= 3:     # exit4: ยังไม่รู้ทิศจอแล้วเดินชนกำแพง -> หันกล้อง ~120° แล้วทดสอบใหม่ (เดิมดันกำแพงเดิมซ้ำ เสีย ~1 นาที 25 ธ.ค. 20:04)
+                    ui("🔄 เดินชนกำแพงตั้งแต่ก้าวแรก → หันไปทางอื่น")
+                    for _ in range(2):
+                        self.cam.turn_left_blind(CAM_SCAN_SHIFT)
+                        nap(0.3)
+                    acc, acc_ms = 0j, 0
+                    pos = rd()
+                    continue
                 ui(f"🧱 เลขแทบไม่ขยับ ({abs(mv):.0f} หน่วย) = ติดของ → ถอยแล้วเลี่ยง{'ขวา' if side > 0 else 'ซ้าย'}")
                 self._sidestep(side, stuck - 1)
                 if stuck >= 2:
