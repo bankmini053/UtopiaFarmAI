@@ -121,7 +121,7 @@ ROCK_DY_WEIGHT = 1.45         # "ใกล้สุด" = ใกล้ตัว�
 GO_SEARCH = False             # False = ตีเสร็จแล้วหมุนกล้องหาหินตรงที่ยืนเลย ไม่เดินกลับ "จุดมองหา" ตามพิกัด (เดินตามพิกัดช้ามากบนเครื่องคลาวด์) / True = เดินกลับจุดมองหาก่อน
 SCAN_FULL_NEAREST = True      # หมุนมองหาหิน: ถ้าก้อนแรกที่เจอยังไกล ให้หมุนครบรอบก่อน แล้วย้อนกลับไปหาก้อนที่ใกล้ที่สุดจริงๆ
 SCAN_HALF_SLICES = 3          # หมุนหาแค่ครึ่งรอบ (3 ช่วง ~180°) เจอหินแล้วเลือกก้อนใกล้สุดในนั้นเลย ไม่เจอค่อยหมุนต่อจนครบรอบ (0 = ครบรอบเสมอ)
-SCAN_STOP_NEAR = 0            # เจอหินที่ใกล้กว่านี้ (px อ้างอิง ถ่วงน้ำหนักแล้ว) = ใกล้พอ หยุดหมุนล็อกเลย ไม่ต้องหมุนครบรอบ
+SCAN_STOP_NEAR = 400          # fast1: เจอแร่ที่ใกล้กว่านี้ (px อ้างอิง) = เดินไปเลย ไม่หมุนหาก้อนที่ใกล้กว่าอีก (เดิม 0 = หมุนครึ่งรอบแล้วหมุนกลับ เสีย ~8 วิ/ก้อน)
 ROCK_V_FLOOR = 40
 
 # ช่วงเวลาในเกม (นาทีของวัน): เช้ามืด 05:20-06:20 / กลางวัน 06:20-19:50 / กลางคืน 19:50-05:20
@@ -221,6 +221,7 @@ PITCH_FLOOR_PX = 1100          # ลากก้มให้สุดก่อ�
 PITCH_STD_UP = 695            # pitch7: 730-790 เงยไป (เห็นแต่ไกล เดินผ่านแร่ข้างตัวไปหาก้อนไกล) 695 = ขอบฟ้าริมบนแบบที่ผู้ใช้เลือก
 #   680: วัดจากภาพจริง 22 ธ.ค.: จากก้มสุดจริง 420=มองพื้น 700=ขอบฟ้าอยู่ริมบน (แบบที่ผู้ใช้เลือก) 770=ฟ้าเยอะ
 PITCH_CAL = ()                # ใส่ระดับเพื่อถ่ายภาพวัดมุม เช่น (420, 560, 700)
+PITCH_KEEP_SEC = 240          # fast1: ตั้งมุมกล้องไปแล้วไม่เกินนี้ และขุดได้ตามปกติ = ไม่ต้องตั้งใหม่ (ภาพก่อน/หลังตั้งเหมือนกันทุกครั้ง แต่เสียครั้งละ 6-7 วิ)
 PITCH_UP_STEP = 30            # หาแร่ไม่เจอ: รอบถัดไปเงยเพิ่มทีละเท่านี้ (เห็นแร่ไกลขึ้น)
 SCAN_TILTS = (("up", 60),)     # pitch6: หาไม่เจอ -> เงยมองไกลอย่างเดียว (เดิมก้มลง 140 ก่อน เห็นแค่พื้นรอบเท้า ไม่เจอแร่เพิ่ม)
 PITCH_UP_EXTRA = 30           # เงยเพิ่มรวมไม่เกินนี้ ตีแร่สำเร็จแล้วกลับมุมมาตรฐาน
@@ -2860,6 +2861,11 @@ def start_viewer(port):
     ui(f"🖥 ดูสด: เปิด http://127.0.0.1:{port} ในเบราว์เซอร์")
 
 
+def far_step_ms(d):
+    """fast1: เดินเฉียงก้าวละกี่ ms ตามระยะในภาพ (วัดจากล็อกจริง 25 ธ.ค.: จากระยะ 225/275/325 px ต้องเดินอีกอย่างน้อย 1000/1000/1500 ms ถึงจะชิด)"""
+    return 1400 if d >= 325 else 900 if d >= 275 else 750 if d >= 225 else 500
+
+
 def k_report(bot, rnd, rock):
     bot.report_time(f"มองหาหิน รอบ{rnd + 1} {'เจอ' if rock else 'ไม่เจอ'}")
     return rock is not None
@@ -3472,6 +3478,7 @@ class RockLoop:
             fr = self.frame(guard=False, fast=True)
             log(f"[กระเป๋า] วัดวงแหวน: เส้นสีอุ่น {BAG_LAST.get('warm', 0):.0%} รางมืด {BAG_LAST.get('track', 0):.0%} เขียว {BAG_LAST.get('cool', 0):.0%} วงเหลือง {BAG_LAST.get('yellow', 0):.0%} ({BAG_LAST.get('n', 0)} มุม)")
             save_event("bagfull", fr)
+            self._pitch_t = 0.0                                    # fast1: กลับจากบ้านแล้วตั้งมุมกล้องใหม่
             self.dev.tap(*fr.A("warp_slot"))
             nap(14.0)                                              # รอร่ายวาร์ป
         except Stop:
@@ -3955,6 +3962,7 @@ class RockLoop:
                 _k0 = getattr(self, "_tilt_keep", 0)
                 if _k0:
                     self._tilt_keep = 0
+                    self._pitch_t = 0.0                          # fast1: เคยเงย/ก้มไว้ -> ตั้งมุมใหม่ให้แน่นอน
                     try:
                         self.cam.tilt_restore(_k0)
                     except Exception as e:
@@ -3963,9 +3971,12 @@ class RockLoop:
                     # pitch2: ยิ่งหาไม่เจอติดกัน ยิ่งเงยขึ้นอีก (นับใหม่เมื่อตีแร่สำเร็จ)
                     if getattr(self, "_pk", None) != self._last_prog_t:
                         self._pk, self._pn = self._last_prog_t, 0
-                    self.cam.reset_pitch(min(PITCH_UP_EXTRA, PITCH_UP_STEP * self._pn))
+                    fresh = self._pn == 0 and time.time() - getattr(self, "_pitch_t", 0.0) < PITCH_KEEP_SEC
+                    if not fresh:
+                        self.cam.reset_pitch(min(PITCH_UP_EXTRA, PITCH_UP_STEP * self._pn))
+                        self._pitch_t = time.time() if self._pn == 0 else 0.0     # เงยเพิ่มพิเศษ: รอบหน้าตั้งกลับมุมมาตรฐาน
                     self._pn += 1
-                    if self._pn > 1:
+                    if fresh or self._pn > 1:
                         raise_only = True                      # หาไม่เจอมาแล้ว: ตั้งใจเงยขึ้น อย่าก้มกลับ
                     else:
                         raise_only = False
@@ -4343,6 +4354,8 @@ class RockLoop:
             ms = int(min(STEP_MS_MAX, max(STEP_MS_MIN, dist * (3.0 if dist > 200 * fr.sy else 1.6))))
             if tt >= 1.6:                                        # ไกล: เดินก้าวยาว ~60% ของระยะที่เหลือ แล้วคำนวณใหม่ทุกก้าว
                 ms = int(min(STEP_MS_MAX, max(ms, (tt - 0.6) * span * WALK_MS_PER_PX * 0.45)))
+            if dist > 275 * fr.sy:                               # fast1: ไกลมาก ก้าวยาวขึ้น (หยุดดูภาพน้อยลง)
+                ms = max(ms, far_step_ms(dist / fr.sy))
             if tt < 1.6:                                         # ใกล้แล้ว เดินสั้นๆ ให้ชิดเท้าพอดี ไม่เลยหิน
                 ms = int(min(ms, max(250, (tt - REACH_LEVELS[0]) * span * WALK_MS_PER_PX)))
             cx = tgt["bbox"][0] + tgt["bbox"][2] / 2.0
@@ -4383,7 +4396,7 @@ class RockLoop:
                     # เดินเฉียงเข้าหาหินเลย (ไม่ต้องหมุนกล้องให้ตรง) ทุกทิศ เลี่ยงต้นไม้บังทางตรงได้ คำนวณใหม่ทุกก้าว
                     diag_n += 1
                     ddx, ddy = tgt["base"][0] - feet[0], tgt["base"][1] - feet[1]
-                    ms_d = int(min(500, max(220, math.hypot(ddx, ddy) * WALK_MS_PER_PX * 0.5)))   # ก้าวไม่ยาวเกินจนหินหลุดรัศมีล็อก
+                    ms_d = int(min(far_step_ms(dist / fr.sy), max(220, math.hypot(ddx, ddy) * WALK_MS_PER_PX * 0.5)))   # ก้าวไม่ยาวเกินจนหินหลุดรัศมีล็อก
                     save_live(draw_track(fr, rocks, tgt, off, False, dist))
                     ui(f"↗️ เดินเฉียงเข้าหาหิน (เยื้อง {off:+.0f}px ห่าง {dist:.0f})")
                     log(f"[เดิน] เฉียง dx={ddx:+.0f} dy={ddy:+.0f} นาน {ms_d}ms")
