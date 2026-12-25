@@ -1731,6 +1731,53 @@ def bar_fill(fr, name):
     return float((white.mean(axis=0) > 0.5).mean())
 
 
+PET_BTN = (35, 343)            # pet1: ปุ่มสัตว์เลี้ยงซ้ายจอ (รูปอุ้งเท้า) ใช้อยู่ = มีวงแหวนสีฟ้า
+PET_KEEP_SEC = 30.0            # สู้จบแล้วปล่อยสัตว์เลี้ยงตีต่ออีกเท่านี้ แล้วเก็บ (กันเกะกะตอนขุด)
+
+
+def pet_state(fr):
+    """'on' = เรียกออกมาแล้ว (วงแหวนฟ้า) | 'ready' = กดเรียกได้ | None = ไม่มีปุ่ม/กำลังพัก"""
+    cx, cy = PET_BTN[0] * fr.sx, PET_BTN[1] * fr.sy
+    y0, x0 = max(0, int(cy - 42)), max(0, int(cx - 42))
+    sub = fr.img[y0:int(cy + 43), x0:int(cx + 43)]
+    if sub.size == 0:
+        return None
+    hsv = cv2.cvtColor(sub, cv2.COLOR_BGR2HSV)
+    yy, xx = np.mgrid[y0:y0 + sub.shape[0], x0:x0 + sub.shape[1]]
+    d = np.hypot(xx - cx, yy - cy)
+    cyan = (hsv[..., 0] >= 86) & (hsv[..., 0] <= 106) & (hsv[..., 1] >= 90) & (hsv[..., 2] >= 170)
+    ang = (np.degrees(np.arctan2(yy - cy, xx - cx)) // 15).astype(int)
+    band = (d >= 29) & (d <= 40)
+    on = [bool((cyan & band & (ang == a)).any()) for a in range(-7, 7)]          # ครึ่งขวา ไม่โดนขอบจอตัด
+    if sum(on) >= 11:
+        return "on"
+    g = hsv[..., 2].astype(np.float32)
+    white = (g >= 190) & (hsv[..., 1] <= 110)
+    petals = [(-9, -17), (9, -17), (-18, -5), (18, -5)]                         # กลีบอุ้งเท้า 4 กลีบ
+    hit = [bool(white[(np.hypot(xx - cx - a, yy - cy - b) <= 3)].mean() >= 0.6) for a, b in petals]
+    gap = [bool(white[(np.hypot(xx - cx - a, yy - cy - b) <= 2)].mean() <= 0.3) for a, b in ((0, -27), (-27, -14), (27, -14), (0, 26))]
+    return "ready" if all(hit) and sum(gap) >= 3 else None
+
+
+def repair_left(fr):
+    """fixbag1: อ่านของซ่อมที่เหลือจากหน้าต่างซ่อม (74/7 , 339/10) -> (คริสตัล, หินเขียว) ตัวที่อ่านไม่ออก = None"""
+    out = []
+    for x in (466, 744):
+        n = None
+        if pytesseract is not None and HAS_TESS:
+            a, b = int((x - 52) * fr.sx), int(445 * fr.sy)
+            g = cv2.cvtColor(fr.img[b:int(475 * fr.sy), a:int((x + 52) * fr.sx)], cv2.COLOR_BGR2GRAY)
+            g = cv2.resize(g, None, fx=4, fy=4, interpolation=cv2.INTER_CUBIC)
+            try:
+                t = pytesseract.image_to_string(g, config="--psm 7 -c tessedit_char_whitelist=0123456789/")
+                m = re.match(r"^(\d{1,4})/(\d{1,2})$", t.strip())
+                n = int(m.group(1)) if m else None
+            except Exception as e:
+                log(f"[ซ่อม] อ่านจำนวนพลาด {e!r}")
+        out.append(n)
+    return tuple(out)
+
+
 def repair_dialog_open(fr):
     """หน้าต่าง Equipment Repair: กรอบสีครีมสว่างตรงกลางจอ"""
     x1, y1, x2, y2 = fr.box((420, 215, 800, 475))
@@ -3182,6 +3229,7 @@ class RockLoop:
         if hp < PANIC_HP:
             self._panic(hp, self.dev.last)
         ui(f"🏃 เลือดเหลือ {hp * 100:.0f}% → วิ่งหนีก่อน แล้วค่อยกดหินกลับบ้าน")
+        self._pet(True)
 
         def look():
             f = self.dev.grab()
@@ -3248,6 +3296,35 @@ class RockLoop:
             last = cur
         raise Stop("หนีมอนสเตอร์ไม่สำเร็จในเวลาที่กำหนด")
 
+    def _pet(self, want):
+        """pet1: เรียก/เก็บสัตว์เลี้ยง กดเฉพาะตอนเห็นปุ่มชัด"""
+        try:
+            fr = self.dev.grab()
+            st = pet_state(fr) if fr is not None else None
+            if want and st == "ready":
+                ui("🐿 เรียกสัตว์เลี้ยงช่วยตีมอน")
+            elif not want and st == "on":
+                ui("🐿 สู้จบแล้ว เก็บสัตว์เลี้ยง")
+            else:
+                if want:
+                    log(f"[สัตว์เลี้ยง] สถานะ {st} ไม่กด")
+                return
+            self.dev.tap(int(PET_BTN[0] * fr.sx), int(PET_BTN[1] * fr.sy))
+            save_event("pet_call" if want else "pet_off", fr)
+        except Stop:
+            raise
+        except Exception as e:
+            log(f"[สัตว์เลี้ยง] พลาด {e!r}")
+
+    def _pet_tidy(self, fr):
+        """ไม่ได้สู้แล้วเกิน PET_KEEP_SEC และวงแหวนฟ้ายังอยู่ -> เก็บ (เช็กทุก 5 วิ)"""
+        now = time.time()
+        if getattr(self, "_fighting", False) or now < getattr(self, "_pet_until", 0.0) or now < getattr(self, "_pet_chk", 0.0):
+            return
+        self._pet_chk = now + 5.0
+        if pet_state(fr) == "on" and sword_present(fr)[0]:
+            self._pet(False)
+
     def _watch_fight(self, fr):
         """เลือดตัวละครลดฉับพลัน = มอนสเตอร์ตี -> กดดาบรัวสู้กลับจนเลือดหยุดลด"""
         if not FIGHT_ENABLED or getattr(self, "_fighting", False):
@@ -3288,6 +3365,7 @@ class RockLoop:
                 self._flee_home(hc)
             self._fighting = True
             ui(f"👹 โดนตี เลือด {prev * 100:.0f}%→{hp * 100:.0f}% → ตีสวน")
+            self._pet(True)
             t0 = t_hit = time.time()
             last = hp
             miss, moves, tb0, side = 0, 0, None, random.choice((-1, 1))      # fight2: ตีอยู่แต่เลือดเป้าไม่ลดเลย = ดาบยังล็อกแร่ ไม่โดนมอน
@@ -3322,6 +3400,7 @@ class RockLoop:
                     nap(0.15)
                 self.dev.burst(*f2.A("sword"), 4)
                 nap(0.25)
+            self._pet_until = time.time() + PET_KEEP_SEC
             ui(f"👹 จบการสู้ (เลือดเหลือ {last * 100:.0f}%)")
             self._php = last
         except Stop:
@@ -3347,6 +3426,7 @@ class RockLoop:
         self.fr = fr
         self._watch_fight(fr)
         self._watch_hunger(fr)
+        self._pet_tidy(fr)
         if fast:
             return fr
         self.names, self.period, self._tstr, self._src = self.clock.current(fr)
@@ -3717,6 +3797,20 @@ class RockLoop:
             x1, y1, x2, y2 = fr.box(z)
             save_event("count_" + zn, type("Crop", (), {"img": fr.img[max(0, y1):y2, max(0, x1):x2]})())
         for icon, name, low in REFILL:
+            if icon != "use_food":                               # fixbag1: ของซ่อมอยู่ในกระเป๋าช่าง ไม่ต้องหยิบมาถือให้หนัก เว้นแต่หน้าต่างซ่อมบอกว่าใกล้หมดจริง
+                left = (getattr(self, "_mat", None) or {}).get(icon)
+                if left is None or left >= low:
+                    log(f"[หยิบของ] {name} อยู่ในกระเป๋าช่าง เหลือ {left if left is not None else 'ยังไม่รู้'} ไม่หยิบ")
+                    continue
+                b = find_ore_slot(self.frame(guard=False, fast=True), icon, BOX_ZONE, ORE_TPL_THR)
+                if b:
+                    self.dev.tap(b[1], b[2])
+                    nap(1.2)
+                    ui(f"📥 {name}ใกล้หมด (เหลือ {left}) → หยิบจากกล่อง")
+                    self._mat[icon] = None
+                else:
+                    ui(f"⚠️ {name}ใกล้หมด (เหลือ {left}) และในกล่องไม่มี")
+                continue
             have = None
             for _ in range(2):                                   # อ่านซ้ำ กันข้อความลอยบัง
                 fr = self.frame(guard=False, fast=True)
@@ -5105,6 +5199,13 @@ class RockLoop:
                 ui("⚠️ หน้าต่างซ่อมไม่ขึ้น ลองใหม่")
                 continue
             nap(REPAIR_WAIT)                                     # หน้าต่างขึ้นแล้วรอก่อนกด Fix
+            fr = self.frame(guard=False, fast=True)
+            save_event("repair", fr)
+            c, o = repair_left(fr)                               # fixbag1: ผู้ใช้ใส่ของซ่อมไว้ในกระเป๋าช่าง -> ดูจำนวนจากหน้าต่างนี้
+            self._mat = {"use_crystal": None if c is None else c - 7, "use_orb": None if o is None else o - 10}
+            ui(f"🔧 ของซ่อมที่มี: คริสตัล {c if c is not None else '?'} หินเขียว {o if o is not None else '?'}")
+            if (c is not None and c < 28) or (o is not None and o < 40):
+                ui("⚠️ ของซ่อมใกล้หมด")
             d.tap(*fr.A("repair_btn"))                           # Fix
             nap(REPAIR_WAIT)
             fr = self.frame(guard=False, fast=True)
