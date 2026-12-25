@@ -133,7 +133,7 @@ CLOCK_FALLBACK_VISUAL = True  # อ่านไม่ได้เลย -> เ�
 # ชื่อบนแถบเป้าหมาย: ต้องมีคำเหล่านี้ (ตัวพิมพ์เล็ก) จึงถือว่าเป็นแร่ / ชื่อที่ห้ามตี
 ORE_NAME_KEYWORDS = {"dawn": ["mine", "iron", "ore"], "day": ["mine", "iron", "ore"], "night": ["mine", "iron", "ore"]}
 NAME_STRICT = True            # อ่านชื่อได้แต่ไม่ใช่แร่ (เช่น ต้นไม้/มอน) = ไม่ใช่หิน ให้ออกจากเป้า (อ่านไม่ออกเลย = ถือว่าตีได้)
-NAME_BLOCKLIST = ["cow", "chicken", "pig", "sheep", "goblin", "tree", "coconut", "palm", "apple"]   # ต้นไม้/สัตว์ ไม่ใช่แร่
+NAME_BLOCKLIST = ["poplar", "cow", "chicken", "pig", "sheep", "goblin", "tree", "coconut", "palm", "apple"]   # ต้นไม้/สัตว์ ไม่ใช่แร่
 
 # การสั่งเครื่อง
 SHELL_PREFIX = ["su", "-c"]            # ไม่ได้รูท: ["sh", "-c"]
