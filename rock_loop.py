@@ -4715,6 +4715,9 @@ class RockLoop:
                 self._extra_pick = False
                 return True
             log(f"[เก็บ] รอบ {k + 1}: กดรัว {i} ครั้ง ไม่เจอ Pick All")
+            if got:                                              # pick2: เก็บกองแรกไปแล้ว กดต่อรอบเดียวไม่มีอีก = จบ (เดิมกดต่ออีก 2 รอบ เสีย ~15 วิ)
+                self._extra_pick = False
+                break
         if not got:
             ui("⚠️ กดรัวแล้วไม่เจอ Pick All (เซฟภาพ debug/nopick.png)")
             try:
