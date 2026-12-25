@@ -1614,6 +1614,22 @@ def banner_present(fr):
 _PICK_DBG = [(0, 0, 0)]
 
 
+WEAK_DROP = 0.06                # equip1: ตีหนึ่งชุดแล้วเลือดเป้าลดไม่ถึงเท่านี้ = เบาผิดปกติ
+WEAK_CYCLES = 3
+
+
+def slot1_frame(fr):
+    """equip1: กรอบเหลืองรอบช่องขวาน (ถืออยู่) 0..1 ค่ามากสุดของสามด้าน กลางคืนสีเพี้ยน จึงใช้คู่กับแรงตีเท่านั้น"""
+    h, w = fr.img.shape[:2]
+    sx, sy = w / 1210.0, h / 720.0
+    y1, x1 = int(632 * sy), int(326 * sx)
+    hsv = cv2.cvtColor(fr.img[y1:int(706 * sy), x1:int(416 * sx)], cv2.COLOR_BGR2HSV)
+    m = (hsv[..., 0] >= 20) & (hsv[..., 0] <= 42) & (hsv[..., 1] >= 60) & (hsv[..., 2] >= 165)
+    c = lambda xa, ya, xb, yb: m[int(ya * sy) - y1:int(yb * sy) - y1, int(xa * sx) - x1:int(xb * sx) - x1]
+    a, b, t = c(331, 650, 345, 700), c(398, 650, 412, 700), c(348, 636, 396, 652)
+    return max(float(a.max(axis=1).mean()), float(b.max(axis=1).mean()), float(t.max(axis=0).mean()))
+
+
 def pickaxe_state(fr):
     """'ok' = แถบเขียว | 'broken' = แดง/หมด | 'unknown'"""
     roi = fr.crop("durability")
@@ -4834,6 +4850,22 @@ class RockLoop:
             else:
                 rise_n = 0
             ui(f"⛏ ตีรัว เลือด {bar['hp'] * 100:.0f}%")
+            if last_hp is not None and bar["hp"] > 0.05:            # equip1: ตีครบชุดแล้วเลือดลดนิดเดียวติดกัน = ไม่ได้ถือขวาน (ปกติชุดละ ~25% มือเปล่า ~2%)
+                dr = last_hp - bar["hp"]
+                if dr >= WEAK_DROP:
+                    self._weak_n = 0
+                elif dr >= -0.01:
+                    self._weak_n = getattr(self, "_weak_n", 0) + 1
+                    if self._weak_n >= WEAK_CYCLES and slot1_frame(fr) < 0.45 and time.time() - getattr(self, "_equip_t", 0.0) > 12:
+                        self._weak_n, self._equip_t, stale = 0, time.time(), 0
+                        ui("⛏ ตีเบามาก = ไม่ได้ถือขวาน → กดช่องขวาน")
+                        save_event("equip", fr)
+                        d.tap(*fr.A("pickaxe_slot"))
+                        nap(1.2)
+                        if repair_dialog_open(self.frame(guard=False, fast=True)):      # ขวานพังพอดี: ให้ขั้นตอนซ่อมทำต่อ
+                            self.repair_pickaxe()
+                        last_hp = bar["hp"]
+                        continue
             if last_hp is not None and bar["hp"] >= last_hp - 0.01:
                 stale += 1
             else:
