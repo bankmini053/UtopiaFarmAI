@@ -2902,6 +2902,10 @@ def start_viewer(port):
     ui(f"🖥 ดูสด: เปิด http://127.0.0.1:{port} ในเบราว์เซอร์")
 
 
+TURN_BUDGET = 20.0              # turn2: หมุนกล้องเข้าเส้นรวมเกินนี้ (วินาที) ต่อแร่หนึ่งก้อน = เลิก ไปก้อนอื่น (25 ธ.ค. 20:12 หมุนสลับซ้ายขวาระหว่างแร่สองก้อน 4 นาที)
+APPROACH_BUDGET = 75.0
+
+
 def far_step_ms(d):
     """fast1: เดินเฉียงก้าวละกี่ ms ตามระยะในภาพ (วัดจากล็อกจริง 25 ธ.ค.: จากระยะ 225/275/325 px ต้องเดินอีกอย่างน้อย 1000/1000/1500 ms ถึงจะชิด)"""
     return 1400 if d >= 325 else 900 if d >= 275 else 750 if d >= 225 else 500
@@ -4426,7 +4430,8 @@ class RockLoop:
         blocked = no_prog = stalls = walks = peeks = 0
         last_dist = last_seg = None
         last_inlane, last_t = False, None
-        diag_still = 0
+        diag_still, still_ref = 0, None
+        t_app, turn_used = time.time(), 0.0                       # turn2: เวลาที่ใช้กับแร่ก้อนนี้ / เวลาหมุนกล้องเข้าเส้น
         prev_seen = None                                          # ระยะของก้อนที่ล็อกในก้าวที่แล้ว (ไม่รีเซ็ตหลังเดินเฉียง/หมุนกล้อง)
         walked_last, last_y = False, None
         side_tries = diag_n = diag_bad = 0
@@ -4549,6 +4554,8 @@ class RockLoop:
                 log(f"[เดิน] ก้าว {step + 1}: หินอยู่ด้าน{side} (เยื้อง {off:+.0f}px) ห่าง {dist:.0f}px")
                 if diag_prev is not None:                                  # อ่านผลหลังเดินเฉียงทุกก้าว: ระยะเพิ่มขึ้นติดกัน 2 ก้าว = ไปผิดทาง/เลยหิน เลิกเดินเฉียง ไปหมุนกล้องแทน
                     diag_bad = diag_bad + 1 if dist > diag_prev + 8 * fr.sy else 0
+                    if still_ref is None or abs(dist - still_ref) >= 6 * fr.sy:      # turn2: แร่ไกลระยะในภาพลดทีละ 2-4px ต่อก้าว ไม่ใช่ติดของ ให้ดูสะสม
+                        still_ref, diag_still = dist, 0
                     diag_still = diag_still + 1 if abs(dist - diag_prev) < 5 * fr.sy else 0      # เดินแล้วระยะไม่เปลี่ยน = ติดสิ่งกีดขวาง
                     if diag_still >= 3:
                         ui("🚧 เดินเฉียงแล้วไม่ขยับ (ติดหิน/ต้นไม้) → เปลี่ยนวิธี หมุนกล้อง")
@@ -4573,7 +4580,15 @@ class RockLoop:
                 if not inlane:
                     save_live(draw_track(fr, rocks, tgt, off, False, dist))
                     ui(f"🔴 หินอยู่{side} {abs(off):.0f}px นอกเส้น → หมุนกล้องให้เข้าเส้น")
+                    t_turn = time.time()
                     fr, nt, ok = self.turn_to_lane(fr, tgt)
+                    turn_used += time.time() - t_turn
+                    if ok:
+                        diag_n = diag_bad = 0                    # turn2: เข้าเส้นแล้ว กลับไปเดินเฉียงได้อีก (เดิมต้องหมุนกล้องทุกครั้งจนจบก้อน)
+                    if turn_used > TURN_BUDGET or time.time() - t_app > APPROACH_BUDGET:
+                        ui("⏱ ใช้เวลากับแร่ก้อนนี้นานเกินไป → หาก้อนอื่น")
+                        self.black.append(((nt or tgt)["base"], time.time() + BLACKLIST_SEC))
+                        return None
                     if nt is None:
                         lost += 1
                         ui(f"🔴 เสียเป้าตอนหมุน ({lost}/3)")
