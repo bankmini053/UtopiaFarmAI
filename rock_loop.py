@@ -3763,47 +3763,46 @@ class RockLoop:
             nap(1.0)
         ob = None
         for k in range(8):                                       # กล่องย้ายมาใกล้จุดวาร์ปแล้ว: กดมือได้เลยไม่ต้องเดิน
-            if k >= 3 and not getattr(self, "_name_unread", False):
-                break
+            if k >= 1 and not getattr(self, "_name_unread", False):
+                break                                            # box3: กดมือแล้วเมนูไม่ขึ้น = อยู่ห่างกล่อง -> ไปเดินเข้าใกล้ข้างล่าง (ผู้ใช้บอก)
             if getattr(self, "_name_unread", False):             # box2: หันกล้องให้พื้นหลังชื่อเปลี่ยน แล้วกดมือใหม่ (26 ธ.ค. 04:02 อ่านชื่อไม่ออก เลยไม่ฝาก)
                 ui("🔄 อ่านชื่อกล่องไม่ออก (หญ้าบังสี) → หันกล้องแล้วลองใหม่")
                 self.cam.turn_left_blind(CAM_SCAN_SHIFT)
                 nap(0.6)
             fr = self.frame(guard=False, fast=True)
             h = find_hand(fr)
-            pt = h or (fr.A("hand_guess") if k % 2 == 0 or getattr(self, "_name_unread", False) else (int(NEAR_LIST_BTN[0] * fr.sx), int(NEAR_LIST_BTN[1] * fr.sy)))
+            pt = h or fr.A("hand_guess")
             ui(f"✋ กด{'รูปมือ' if h else 'ตำแหน่งมือ'} ({k + 1})")
             ob = self._tap_hand_menu(pt)
             if ob:
                 break
-        turns = taps = 0
-        for step in range(24 if not ob else 0):
+        turns = 0
+        self._name_unread = False
+        for step in range(24 if not ob else 0):                  # box3: เห็นป้ายกล่อง -> เดินเข้าหากล่องทีละนิด แล้วกดมือ จนเมนูขึ้น
             fr = self.frame(guard=False, fast=True)
-            lab = find_box_label(fr)
+            lab = None if self._name_unread else find_box_label(fr)
             if lab is None:
-                if turns >= 8:
+                if turns >= 14:
                     break
                 turns += 1
-                ui(f"🔄 ยังไม่เห็นกล่อง หมุนหา {turns}/8")
+                ui(f"🔄 {'อ่านชื่อกล่องไม่ออก' if self._name_unread else 'ยังไม่เห็นกล่อง'} หมุนหา {turns}/14")
                 self.cam.turn_left_blind(CAM_SCAN_SHIFT)
                 nap(0.6)
-                continue
-            off = (lab[0] - fr.w / 2.0) / fr.sx
-            log(f"[บ้าน] เห็นป้าย {lab[3]} ที่ {lab[0]},{lab[1]} เยื้อง {off:+.0f}")
-            if abs(off) > 70:
-                self.cam.turn_by(-off * 0.8)
-                nap(0.5)
-                continue
-            h = find_hand(fr)                                    # ใกล้กล่องแล้วรูปมือขึ้น: กดมือ
-            if h is None:                                        # ไม่เห็นมือ: สลับลองตำแหน่งมือ / ปุ่มรายการของใกล้ตัว
-                h = fr.A("hand_guess") if taps % 2 == 0 else (int(NEAR_LIST_BTN[0] * fr.sx), int(NEAR_LIST_BTN[1] * fr.sy))
-            log(f"[บ้าน] กล่องอยู่กลางจอแล้ว กดมือที่ {h[0]},{h[1]}")
-            taps += 1
-            ob = self._tap_hand_menu(h)
+                if not self._name_unread:
+                    continue
+                self._name_unread = False
+            else:
+                dx = (lab[0] - fr.w / 2.0) / fr.sx               # ตัวกล่องอยู่ใต้ป้าย ~200px, ตัวละครอยู่กลางจอสูง ~420
+                dy = lab[1] / fr.sy + 200 - 420
+                ms = int(max(300, min(700, 2.0 * math.hypot(dx, dy))))
+                log(f"[บ้าน] เห็นป้าย {lab[3]} ที่ {lab[0]},{lab[1]} -> เดินเข้าหา ({dx:+.0f},{dy:+.0f}) {ms}ms")
+                ui("🚶 ยังห่างกล่อง → เดินเข้าไปใกล้แล้วกดมือ")
+                d.joystick(dx, dy, ms)
+                nap(0.6)
+                fr = self.frame(guard=False, fast=True)
+            ob = self._tap_hand_menu(find_hand(fr) or fr.A("hand_guess"))
             if ob:
                 break
-            d.joystick(0, -1, 450)                               # ยังไม่ใกล้พอ เดินเข้าไปอีกนิด
-            nap(0.6)
         if not ob:
             ui("⚠️ หากล่อง / ปุ่ม Open the box ไม่เจอ")
             save_event("home_nobox", self.frame(guard=False, fast=True))
