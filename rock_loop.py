@@ -3679,6 +3679,10 @@ class RockLoop:
                     return None
                 ob = find_tpl(fr, "open_box", (700, 180, 1210, 420), OPEN_TPL_THR)
                 nm = self._menu_box_name(fr) if ob else None
+                if ob and nm is None:                            # box2: เห็นปุ่ม Open the box แต่อ่านชื่อไม่ออก (ตัวหนังสือเขียวบนพื้นหญ้าเขียว)
+                    self._name_unread = True
+                    if k == 0:
+                        save_event("home_noname", fr)
                 seen.add(nm)
                 if ob and nm == want:
                     return ob
@@ -3752,16 +3756,23 @@ class RockLoop:
         nap(2.0)
         set_coord_ref(HOME_WARP_PT)                              # วาร์ปมาแล้ว ตำแหน่งกระโดด: ตั้งค่าอ้างอิงพิกัดใหม่
         self.nav.last = HOME_WARP_PT
+        self._name_unread = False
         for _ in range(8):                                       # รอฉากโหลดเสร็จ
             if sword_present(self.frame(guard=False, fast=True))[0]:
                 break
             nap(1.0)
         ob = None
-        for k in range(3):                                       # กล่องย้ายมาใกล้จุดวาร์ปแล้ว: กดมือได้เลยไม่ต้องเดิน
+        for k in range(8):                                       # กล่องย้ายมาใกล้จุดวาร์ปแล้ว: กดมือได้เลยไม่ต้องเดิน
+            if k >= 3 and not getattr(self, "_name_unread", False):
+                break
+            if getattr(self, "_name_unread", False):             # box2: หันกล้องให้พื้นหลังชื่อเปลี่ยน แล้วกดมือใหม่ (26 ธ.ค. 04:02 อ่านชื่อไม่ออก เลยไม่ฝาก)
+                ui("🔄 อ่านชื่อกล่องไม่ออก (หญ้าบังสี) → หันกล้องแล้วลองใหม่")
+                self.cam.turn_left_blind(CAM_SCAN_SHIFT)
+                nap(0.6)
             fr = self.frame(guard=False, fast=True)
             h = find_hand(fr)
-            pt = h or (fr.A("hand_guess") if k % 2 == 0 else (int(NEAR_LIST_BTN[0] * fr.sx), int(NEAR_LIST_BTN[1] * fr.sy)))
-            ui(f"✋ กด{'รูปมือ' if h else 'ตำแหน่งมือ'} ({k + 1}/3)")
+            pt = h or (fr.A("hand_guess") if k % 2 == 0 or getattr(self, "_name_unread", False) else (int(NEAR_LIST_BTN[0] * fr.sx), int(NEAR_LIST_BTN[1] * fr.sy)))
+            ui(f"✋ กด{'รูปมือ' if h else 'ตำแหน่งมือ'} ({k + 1})")
             ob = self._tap_hand_menu(pt)
             if ob:
                 break
