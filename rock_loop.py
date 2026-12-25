@@ -1402,6 +1402,9 @@ def sword_present(fr, thr=0.6):
 _CLIMB_TPL = [None]
 
 
+CLIMB_TRIES = 8                                                  # climb3: กดปุ่มลงได้กี่ครั้งต่อการปีนหนึ่งครั้ง (~15 วิ)
+
+
 def climbing(fr, thr=0.6):
     """climb1: ตัวละครปีนต้นไม้/กำแพงอยู่ -> ปุ่มดาบกลายเป็นลูกศรลงสองชั้น (กดแล้วลงมา)"""
     if _CLIMB_TPL[0] is None:
@@ -3375,11 +3378,32 @@ class RockLoop:
         if len(self._climb_log) > 8:
             return False
         ui("🌳 ปีนต้นไม้อยู่ → กดลงแล้วถอยออก")
-        self.dev.tap(*fr.A("sword"))
-        nap(1.0)
-        self.dev.joystick(random.choice((-1, 1)) * 0.8, 1, 900)
-        nap(0.3)
-        return True
+        low = 0
+        for k in range(CLIMB_TRIES):                             # climb3: ผู้ใช้บอก กดค้างหรือย้ำๆ จนปุ่มกลับเป็นรูปดาบก่อน แล้วค่อยเดิน
+            if k % 2 == 0:
+                self.dev.hold(*fr.A("sword"), 1500)
+            else:
+                self.dev.burst(*fr.A("sword"), 4)
+            nap(0.3)
+            f2 = self.dev.grab()
+            if f2 is None:
+                continue
+            if sword_present(f2)[0]:
+                ui(f"🌳 ลงจากต้นไม้แล้ว (กด {k + 1} ครั้ง) → เดินถอยออก")
+                self.dev.joystick(random.choice((-1, 1)) * 0.8, 1, 900)
+                nap(0.3)
+                return True
+            if not climbing(f2):
+                return False                                     # ไม่ใช่ปุ่มลง และไม่ใช่ดาบ: มีหน้าต่าง/จอโหลด ให้ยามจัดการ
+            hp = player_hp(f2)
+            low = low + 1 if hp is not None and hp < PANIC_HP else 0
+            if low == 1:                                         # ใกล้ตายบนต้นไม้: ดูซ้ำอีกภาพทันที ถ้าต่ำจริงกดออก
+                f3 = self.dev.grab()
+                h3 = player_hp(f3) if f3 is not None else None
+                if h3 is not None and h3 < PANIC_HP:
+                    self._panic(h3, f3)
+        ui("⚠️ กดลงจากต้นไม้หลายครั้งแล้วยังไม่ลง")
+        return False
 
     def guard(self, fr):
         """ยามเฝ้า: ไม่เห็นปุ่มตี หรืออ่านพิกัดไม่ได้ติดกันหลายครั้ง = หยุดทันที (กันบอทกดมั่วตอนออกจากเกม/มีหน้าต่างบัง)"""
