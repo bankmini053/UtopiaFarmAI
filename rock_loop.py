@@ -4897,6 +4897,7 @@ class RockLoop:
                     short = (name.split("|")[0].strip() or "?")[:14]
                     ui(f"⚔️ ตี: {short.title()} เลือด {bar['hp'] * 100:.0f}%")
                     log(f"[ตี] ชื่อที่อ่านได้ '{name}' -> {v}")
+                    self._last_name = name
                     return v
                 log(f"[ตี] แถบติดแต่ชื่ออ่านไม่ได้และเลือด 0% -> ถือว่ายังไม่โดน ({t + 1}/{ENGAGE_TRIES})")
             log(f"[ตี] ยังไม่โดนเป้า ({t + 1}/{ENGAGE_TRIES}) -> ขยับเข้าใกล้อีกนิด")
@@ -5309,6 +5310,32 @@ class RockLoop:
         nap(0.2)
         self.black.append((rock["base"], time.time() + BLACKLIST_SEC))
 
+    def _smash_stone(self):
+        """stone1: ดาบล็อกหินธรรมดา (Stone Mine) ที่บังแร่ซ้ำเป็นครั้งที่ 2 ใน 2 นาที -> ทุบให้แตกเลย ไม่ถอยวนหาใหม่
+        (26 ธ.ค. 05:28 และ 11:21 วน 5 ครั้ง เสียครั้งละ ~3 นาที) -> True = จัดการแล้ว"""
+        name = getattr(self, "_last_name", "") or ""
+        words = [w for w in name.replace("|", " ").replace("_", " ").lower().split()]
+        if sum(1 for w in words if difflib.SequenceMatcher(None, "stone", w).ratio() >= 0.8) < 2:
+            return False
+        now = time.time()
+        self._stone_t = [t for t in getattr(self, "_stone_t", []) if now - t < 120] + [now]
+        if len(self._stone_t) < 2:
+            return False
+        ui("🪨 หินธรรมดาบังแร่ซ้ำ → ทุบให้แตกก่อน")
+        t0, off = time.time(), 0
+        while time.time() - t0 < 16.0:
+            self.dev.burst(*self.frame(guard=False, fast=True).A("sword"), 4)
+            nap(0.25)
+            tb = read_target_bar(self.frame(guard=False, fast=True))
+            off = off + 1 if not tb["engaged"] or tb["hp"] <= 0.02 else 0
+            if off >= 2:
+                ui(f"🪨 หินธรรมดาแตกแล้ว ({time.time() - t0:.0f} วิ)")
+                self._stone_t = [time.time()]                    # ก้อนถัดไปที่บังอยู่ข้างๆ ทุบได้เลย
+                return True
+        ui("🪨 ทุบไม่แตกใน 16 วิ → ถอยไปหาที่อื่น")
+        self._stone_t = []
+        return False
+
     def mine_one(self):
         self.eat_if_hungry(force=True)
         if pickaxe_state(self.frame(guard=False, fast=True)) in ("broken", "low", "empty"):
@@ -5383,6 +5410,8 @@ class RockLoop:
                     except Exception as e:
                         log(f"[เก็บ] ลองเก็บก่อนออกพลาด {e}")
                 self.leave(rock, "ตีไม่เข้า")
+                continue
+            if res == "bad" and self._smash_stone():
                 continue
             self.leave(rock, "ไม่ใช่หิน" if res == "bad" else "ตีไม่โดน")
             self.report_time(f"ตีไม่สำเร็จ:{res}")
