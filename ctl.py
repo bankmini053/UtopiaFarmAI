@@ -91,7 +91,7 @@ BOTS = {
         "log": os.path.join("debug", "bot.log"),
         "group": "game",
         "soft_stop": [PY, "watch.py", "stop"],
-        "allowed": {"--min": r"\d{1,3}"},
+        "allowed": {"--min": r"\d{1,3}", "--turn": r"[0-3]", "--rounds": None},
     },
     "rec": {
         "cmd": [PY, "share_debug.py", "--record"],
