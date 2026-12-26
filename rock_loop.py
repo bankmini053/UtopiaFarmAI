@@ -5703,6 +5703,9 @@ class RockLoop:
                 ui("🔧 ซ่อมขวานแล้ว")
                 return True
         if not opened_any:                                       # pick3: หน้าต่างซ่อมไม่ขึ้นเลย = เกมถือว่าขวานยังไม่พัง (อ่านสีผิด) -> ตีต่อ ไม่หยุดบอท
+            got = self.stats["เก็บ"]
+            if got != getattr(self, "_noopen_got", None):        # ขุดได้แร่หลังครั้งก่อน = ขวานดีอยู่ เริ่มนับใหม่ (27 ธ.ค. 01:33 หมวกแดงของกระรอกทับแถบขวาน สะสม 3 ครั้งใน 2 ชม. แล้วออกจากเกมเอง)
+                self._noopen_n, self._noopen_got = 0, got
             self._noopen_n = getattr(self, "_noopen_n", 0) + 1
             if pickaxe_state(self.frame(guard=False, fast=True)) == "ok" or self._noopen_n < 3:
                 ui("🔧 หน้าต่างซ่อมไม่ขึ้น = ขวานยังไม่พัง → ตีต่อ")
