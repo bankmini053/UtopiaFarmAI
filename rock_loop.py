@@ -4484,6 +4484,10 @@ class RockLoop:
         """crystal22: แถวบ้าน เดินด้วยจอยอย่างเดียว ไม่หมุนกล้อง (ชนกำแพงแล้วทิศที่คำนวณเพี้ยน หมุนกลับไปกลับมาจนหลงในบ้าน)"""
         return False
 
+    def _walk_abort(self):
+        """crystal27: เช็กก่อนทุกก้าวของการเดินไกล -> True = จัดการเรื่องด่วนให้แล้ว เลิกเดินรอบนี้"""
+        return False
+
     def fast_walk(self, target, tol=7, max_steps=6, first_ms=2200):
         """เดินไปพิกัด (อ่านพิกัด 1 ครั้งต่อก้าว)  -> True ถึงแล้ว | False ไม่ถึง
         1) รอเลขพิกัดนิ่งแล้วอ่าน  2) ยังไม่รู้ทิศจอ: เดินหน้าสั้นๆ ดูว่าเลขเปลี่ยนไปทางไหน  3) หันจอไปทางเป้า
@@ -4505,6 +4509,8 @@ class RockLoop:
         acc, acc_ms = 0j, 0                                  # exit3: ก้าวทดสอบสั้นๆ ได้ทีละ 2 หน่วย รวมหลายก้าวจนรู้ทิศจอ
         odd_n = 0
         for step in range(max_steps):
+            if self._walk_abort():
+                return True
             if pos is None:
                 log("[เดินเร็ว] อ่านพิกัดไม่ได้")
                 return False
