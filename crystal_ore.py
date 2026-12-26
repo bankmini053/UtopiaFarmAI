@@ -1,0 +1,338 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""crystal_ore.py — บอทแร่คริสตัล (Crystal Mine) กลางทะเลทราย
+
+ใช้ระบบเดิน/ตี/เก็บของกลางใน rock_loop.py และระบบจำจุดของ iron_ore.py ต่างกันที่:
+1. หาแร่ด้วย "สีเทียบกับพื้นทรายรอบๆ" (คริสตัลฟ้ากว่าพื้นเสมอ ไม่ว่าเช้า เที่ยง เย็น กลางคืน) ไม่ต้องสลับสีตามเวลา
+2. มองหามอนตัวใหญ่ (หินดำอมม่วง) แล้วไม่ไปแร่ที่อยู่ใกล้มอน หรือที่ต้องเดินผ่านมอน
+3. โดนมอนตี: เดินหนีออกจากมอนก่อน หนีไม่พ้นค่อยสู้ เลือดต่ำกว่า 30% กดออกจากเกม
+
+รัน:   python crystal_ore.py run --no-countdown --pos 11441,9323
+หยุด:  python crystal_ore.py stop
+"""
+import math
+import os
+import sys
+import time
+
+import cv2
+import numpy as np
+
+import rock_loop as R
+import iron_ore as I
+
+ORE = "crystal"
+HALF = 0.5                 # หาในภาพย่อครึ่ง (เร็วพอ และตัดจุดรบกวน)
+C_DB, C_DB_MEAN = -20, -30 # แร่: ฟ้ากว่าพื้น (แกน b ของ Lab ต่ำกว่าพื้นรอบๆ) ต่อพิกเซล / เฉลี่ยทั้งก้อน
+C_B, C_L = 117, 92         # แร่: สีฟ้า-ม่วงจริง และสว่าง (วัดครบวัน: แร่ L 105-190, มอน L 15-80)
+M_DL, M_DB, M_B, M_L = -16, -9, 124, 100    # มอน: มืดกว่าพื้น + ออกม่วงน้ำเงิน (เงาเนินทรายยังเป็นสีน้ำตาล)
+M_AREA = 120
+SAFE_MS = 1700.0           # แร่ต้องห่างมอนอย่างน้อยเท่านี้ (หน่วย = ms ที่เดิน, 1000 = ~2.8 ช่องพิกัด) ยืนห่าง ~1450 ทั้งวันมอนไม่ตี
+PATH_MS = 1400.0           # ทางเดินไปหาแร่ต้องห่างมอนอย่างน้อยเท่านี้
+RUN_MS = 2200              # หนีครั้งละกี่ ms
+RUN_CLEAR = 4500.0         # หนีจนห่างมอนเท่านี้
+RUN_TRIES = 6
+HOT_SEC, HOT_R = 600.0, 12.0       # จุดที่โดนตี: ไม่กลับไปกี่วินาที / รัศมีกี่ช่อง
+
+# โซนปุ่ม/ข้อมูลบนจอ (อ้างอิง 1210x720) วัดจากภาพจริงที่จุดนี้: โซนของแร่เหล็กกว้างเกิน บังมอนกับแร่มุมซ้ายบน
+HUD = [(0, 0, 345, 85), (0, 85, 125, 125), (0, 205, 62, 382), (345, 0, 405, 52), (955, 0, 1210, 158), (930, 80, 965, 140),
+       (940, 158, 1210, 222), (1040, 250, 1210, 292), (75, 465, 270, 625), (1000, 460, 1125, 620), (1135, 395, 1210, 465),
+       (835, 400, 905, 470), (905, 310, 975, 375), (300, 535, 460, 580), (300, 582, 912, 720), (0, 690, 300, 720), (1100, 690, 1210, 720)]
+_CACHE = {"key": None}
+
+
+def split_scene(fr):
+    """-> dict: d = สีต่างจากพื้นรอบๆ (Lab), lab, ok = พื้นที่ที่ไม่ใช่ปุ่ม/ตัวละคร (ภาพย่อครึ่ง)"""
+    if _CACHE["key"] is fr.img:
+        return _CACHE["v"]
+    g = cv2.resize(fr.img, None, fx=HALF, fy=HALF, interpolation=cv2.INTER_AREA)
+    lab = cv2.cvtColor(g, cv2.COLOR_BGR2LAB)
+    q = cv2.resize(lab, None, fx=0.25, fy=0.25, interpolation=cv2.INTER_AREA)
+    bg = cv2.merge([cv2.medianBlur(c, 41) for c in cv2.split(q)])
+    bg = cv2.resize(bg, (g.shape[1], g.shape[0]), interpolation=cv2.INTER_LINEAR).astype(np.int16)
+    lab = lab.astype(np.int16)
+    ok = np.ones(g.shape[:2], bool)
+    for b in HUD + [R.CHAR_EXCLUDE]:
+        x1, y1, x2, y2 = [int(v * HALF) for v in fr.box(b)]
+        ok[max(0, y1):max(0, y2), max(0, x1):max(0, x2)] = False
+    v = {"d": lab - bg, "lab": lab, "ok": ok, "bgb": bg[..., 2]}
+    _CACHE.update(key=fr.img, v=v)
+    return v
+
+
+def _split_touching(m):
+    """แร่ที่ติดกันในภาพ -> แยกเป็นก้อนด้วยยอดระยะจากขอบ"""
+    n, lab, st, _ = cv2.connectedComponentsWithStats(m, connectivity=8)
+    out = []
+    for i in range(1, n):
+        x, y, w, h, a = [int(v) for v in st[i]]
+        if a < 40:
+            continue
+        one = (lab[y:y + h, x:x + w] == i).astype(np.uint8)
+        if w > 1.5 * h and w > 24 or h > 2.0 * w and h > 36:
+            dist = cv2.distanceTransform(cv2.copyMakeBorder(one, 1, 1, 1, 1, cv2.BORDER_CONSTANT), cv2.DIST_L2, 3)[1:-1, 1:-1]
+            core = (dist > 0.55 * dist.max()).astype(np.uint8)
+            k, kl, ks, kc = cv2.connectedComponentsWithStats(core, connectivity=8)
+            if k > 2:
+                yy, xx = np.nonzero(one)
+                near = np.argmin([(xx - kc[j][0]) ** 2 + (yy - kc[j][1]) ** 2 for j in range(1, k)], axis=0)
+                for j in range(k - 1):
+                    px, py = xx[near == j], yy[near == j]
+                    if len(px) >= 40:
+                        out.append((x + int(px.min()), y + int(py.min()), int(np.ptp(px)) + 1, int(np.ptp(py)) + 1, len(px), i))
+                continue
+        out.append((x, y, w, h, a, i))
+    return out, lab
+
+
+def _blue(s):
+    return (s["d"][..., 2] < C_DB) & (s["lab"][..., 2] < C_B) & (s["lab"][..., 0] >= C_L)
+
+
+def crystal_mask(img, names=None, profiles=None, adapt=True):
+    fr = img if isinstance(img, R.Frame) else R.Frame(img, None, False)
+    s = split_scene(fr)
+    m = _blue(s).astype(np.uint8) * 255
+    return cv2.resize(m, (fr.w, fr.h), interpolation=cv2.INTER_NEAREST)
+
+
+def _ground(fr, x, y):
+    f = fr.A("char_feet")
+    return R.to_ground((x - f[0]) / fr.sy, (y - f[1]) / fr.sy)
+
+
+def find_monsters(fr):
+    """-> [{'bbox','base','g'}] มอนตัวใหญ่ในภาพ (g = ตำแหน่งบนพื้น หน่วย ms เดิน)"""
+    s = split_scene(fr)
+    d, lab = s["d"], s["lab"]
+    m = ((d[..., 0] < M_DL) & (d[..., 2] < M_DB) & (lab[..., 2] < M_B + 0.3 * np.maximum(0, s["bgb"] - 135)) & (lab[..., 0] < M_L) & ~_blue(s) & s["ok"]).astype(np.uint8)
+    x1, y1, x2, y2 = [int(v * HALF) for v in fr.box((0, 325, 402, 412))]        # แถบชื่อเป้าฝั่งซ้าย
+    m[y1:y2, max(0, x1):x2] = 0
+    m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))
+    out = []
+    for x, y, w, h, a in cv2.connectedComponentsWithStats(m, connectivity=8)[2][1:]:
+        if a < M_AREA or w > 3.0 * h or h > 2.6 * w or a < 0.35 * w * h or y + h > 0.80 * m.shape[0]:
+            continue
+        base = (int((x + w / 2.0) / HALF), int((y + h) / HALF))
+        out.append({"bbox": tuple(int(v / HALF) for v in (x, y, w, h)), "base": base, "g": _ground(fr, *base)})
+    return out
+
+
+def _seg_dist(p, q):
+    """ระยะจากมอน p ถึงเส้นทางเดินจากตัวเรา (0,0) ไป q"""
+    n = q[0] ** 2 + q[1] ** 2
+    t = 0.0 if n < 1 else max(0.0, min(1.0, (p[0] * q[0] + p[1] * q[1]) / n))
+    return math.hypot(p[0] - t * q[0], p[1] - t * q[1])
+
+
+def danger(g, mons):
+    """แร่ที่ตำแหน่งพื้น g อันตรายไหม -> เหตุผล | None"""
+    for m in mons:
+        if math.hypot(g[0] - m["g"][0], g[1] - m["g"][1]) < SAFE_MS:
+            return "ใกล้มอน"
+        if _seg_dist(m["g"], g) < min(PATH_MS, 0.85 * math.hypot(*m["g"])):      # ต้องเดินเข้าใกล้มอนกว่าตอนนี้ (เดินออกห่างได้)
+            return "ทางผ่านมอน"
+    return None
+
+
+def find_crystals(fr, names=None, profiles=None, safe=True):
+    """แทน rock_loop.find_rocks: -> (แร่เรียงใกล้->ไกล, มาสก์)"""
+    s = split_scene(fr)
+    m = (_blue(s) & s["ok"]).astype(np.uint8)
+    m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
+    blobs, lab = _split_touching(m)
+    mons = find_monsters(fr) if safe else []
+    feet = fr.A("char_feet")
+    R.GATE_LAST.clear()
+    rocks = []
+    for x, y, w, h, a, i in blobs:
+        sub = lab[y:y + h, x:x + w] == i
+        db = float(s["d"][y:y + h, x:x + w, 2][sub].mean()) if sub.any() else 0.0
+        if db > C_DB_MEAN or w > 150 or h > 150 or w > 2.6 * h or h > 2.6 * w or a < 0.25 * w * h:
+            R.GATE_LAST["ไม่ใช่คริสตัล"] = R.GATE_LAST.get("ไม่ใช่คริสตัล", 0) + 1
+            continue
+        X, Y, W, H = [int(v / HALF) for v in (x, y, w, h)]
+        base = (X + W // 2, Y + H)
+        if base[1] < 0.10 * fr.h:
+            continue
+        why = danger(_ground(fr, *base), mons)
+        if why:
+            R.GATE_LAST[why] = R.GATE_LAST.get(why, 0) + 1
+            continue
+        dx, dy = base[0] - feet[0], base[1] - feet[1]
+        gd = float(math.hypot(dx, dy * R.ROCK_DY_WEIGHT))
+        rocks.append({"base": base, "bbox": (X, Y, W, H), "area": int(a / HALF ** 2),
+                      "dist": float(math.hypot(dx, dy)), "gdist": gd, "gref": gd / max(0.01, fr.sy)})
+    rocks.sort(key=R.rock_rank)
+    return rocks, cv2.resize(m * 255, (fr.w, fr.h), interpolation=cv2.INTER_NEAREST)
+
+
+def crystal_verdict(text, period=None, strict=None):
+    """ชื่อบนแถบเป้า: Crystal Mine = 'ore' | อ่านออกแต่ไม่ใช่ = 'bad' | อ่านไม่ออก = 'unknown'"""
+    best = "unknown"
+    for seg in (text or "").lower().replace("_", " ").split("|"):
+        ws = [w for w in "".join(ch if ch.isalpha() else " " for ch in seg).split() if len(w) >= 3]
+        cry = any(R._like("crystal", w, 0.7) for w in ws)
+        if cry and not any(R._like("locker", w, 0.75) for w in ws):
+            return "ore"
+        if sum(len(w) for w in ws) >= 5:
+            best = "bad"
+    return best
+
+
+# ---------------------------------------------------------------- เสียบแทนของกลาง (มีผลเฉพาะตอนรันไฟล์นี้)
+def install():
+    I.ORE = ORE
+    for k, f in (("MEM_FILE", "spots.json"), ("STATS_FILE", "stats.json"), ("COMPARE_FILE", "runs.csv")):
+        setattr(I, k, os.path.join(R.DEBUG_DIR, f"{ORE}_{f}"))
+    I.OLD_FILES = {}
+    I.EDGE_X = I.NEAR_TOWN_X = -1                   # ค่าพวกนี้เป็นเขตเมืองของทุ่งแร่เหล็ก ที่นี่ไม่มี
+    R.AREA_FORBID, R.AREA_EXTRA = [], []
+    R.LONG_TOWN = (-10 ** 6, 2.8)
+    R.AREA_RADIUS, R.PULL_BACK = 60, 45
+    R.TRASH_STONE = False                           # ยังไม่รู้ว่าแร่นี้ให้หินไหม
+    R.HOME_DEPOSIT = False                          # ยังไม่ได้ตั้งทางกลับกล่องที่นี่ -> เต็มแล้วหยุด
+    R.PET_ALWAYS = False                            # สัตว์เลี้ยงเดินไปยั่วมอนได้ -> เรียกเฉพาะตอนหนีไม่พ้น
+    R.find_rocks = find_crystals
+    R.rock_mask = crystal_mask
+    R.name_verdict = crystal_verdict
+    R.name_by_template = lambda fr, bar, thr=0.5: ("", 0.0)      # ต้นแบบชื่อที่มีเป็นของแร่เหล็ก
+    R.ore_color_ok = lambda names, st: True
+    R.RockLoop = CrystalOre
+
+
+class CrystalOre(I.IronOre):
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.mem = I.Memory(I.MEM_FILE)
+        self._hot = []
+        R.ui(f"💎 บอทแร่คริสตัล: จำจุดแร่ไว้ {len(self.mem.spots)} จุด | เลี่ยงแร่ใกล้มอน โดนตีเดินหนีก่อน")
+
+    def same_ore_color(self, fr, rock):
+        return True
+
+    def _pet_try(self):
+        return
+
+    def _ok_area(self, c):
+        t = _t()
+        self._hot = [h for h in self._hot if h[2] > t]
+        if any(math.hypot(c[0] - h[0], c[1] - h[1]) < HOT_R for h in self._hot):
+            return False
+        return super()._ok_area(c)
+
+    # ------------------------------------------------------------ โดนมอนตี: เดินหนีก่อน
+    def _watch_fight(self, fr):
+        if getattr(self, "_fighting", False) or not R.sword_present(fr)[0]:
+            return
+        hp = R.player_hp(fr)
+        prev, self._php = getattr(self, "_php", None), hp
+        if hp is None or prev is None:
+            return
+        if hp >= R.PANIC_HP and prev - hp < R.FIGHT_DROP:
+            return
+        f2 = self.dev.grab()                                     # อ่านซ้ำยืนยัน
+        h2 = R.player_hp(f2) if f2 is not None and R.sword_present(f2)[0] else None
+        if h2 is None:
+            return
+        if h2 >= R.PANIC_HP and prev - h2 < R.FIGHT_DROP:
+            self._php = h2
+            return
+        fo, wa = R.bar_fill(f2, "food_bar"), R.bar_fill(f2, "water_bar")
+        if min(fo if fo is not None else 1.0, wa if wa is not None else 1.0) <= R.EAT_EMPTY_FILL:
+            self._eat_at = 0
+            self._eat_guarded(f2)
+            return
+        if h2 < R.PANIC_HP:
+            self._panic(h2, f2)
+            return
+        self._run_away(f2, prev, h2)
+
+    def _run_away(self, fr, prev, hp):
+        """เดินหนีออกจากมอนที่ใกล้สุดจนพ้น -> พักจุดนี้ แล้วเริ่มรอบใหม่ / หนีไม่พ้นค่อยสู้"""
+        R.ui(f"🏃 โดนมอนตี เลือด {prev:.0%}→{hp:.0%} → เดินหนีก่อน")
+        R.save_event("hit", fr)
+        self._fighting = True
+        pos = R.POS_TRUST[0]
+        side, quiet, last = 1, 0, hp
+        try:
+            for k in range(RUN_TRIES):
+                mons = sorted(find_monsters(fr), key=lambda m: math.hypot(*m["g"]))
+                near = [m for m in mons if math.hypot(*m["g"]) < RUN_CLEAR]
+                if quiet >= 1 and not near:
+                    break
+                if near:                                         # ทิศตรงข้ามมอนทุกตัวที่อยู่ใกล้ (ตัวใกล้มีน้ำหนักมาก)
+                    vx = -sum(m["g"][0] / max(200.0, math.hypot(*m["g"])) ** 2 for m in near)
+                    vz = -sum(m["g"][1] / max(200.0, math.hypot(*m["g"])) ** 2 for m in near)
+                else:                                            # ไม่เห็นมอนในภาพ = อยู่ข้างหลังกล้องหรือตัวบัง
+                    vx, vz = 0.6 * side, (1.0 if k % 2 else -1.0)
+                    side = -side
+                self.dev.joystick(vx, -vz, RUN_MS)
+                R.nap(0.1)
+                fr = self.dev.grab()
+                if fr is None:
+                    break
+                cur = R.player_hp(fr) if R.sword_present(fr)[0] else None
+                R.log(f"[หนี] ครั้งที่ {k + 1} ทิศ {vx:+.4f},{vz:+.4f} มอนใกล้ {len(near)} เลือด {cur}")
+                if cur is not None:
+                    if cur < R.PANIC_HP:
+                        self._panic(cur, fr)
+                    quiet = quiet + 1 if cur >= last - 0.01 else 0
+                    last = cur
+            if quiet == 0:
+                R.ui("👹 หนีไม่พ้น → เรียกสัตว์เลี้ยงแล้วสู้")
+                self._fight_back()
+            else:
+                R.ui(f"🏃 พ้นแล้ว (เลือด {last:.0%}) → ไม่กลับจุดนั้น 10 นาที")
+        finally:
+            self._fighting = False
+        self._php = None
+        if pos:
+            self._hot.append((pos[0], pos[1], _t() + HOT_SEC))
+        self.black = []
+        if getattr(self, "_area_armed", False):
+            raise R.AreaOut("หนีมอน")
+
+    def _fight_back(self):
+        self._pet(True)
+        t0 = quiet = time.time()
+        last = None
+        while time.time() - t0 < R.FIGHT_MAX_SEC and time.time() - quiet < R.FIGHT_QUIET_SEC:
+            f = self.dev.grab()
+            if f is None or not R.sword_present(f)[0]:
+                break
+            h = R.player_hp(f)
+            if h is not None:
+                if h < R.PANIC_HP:
+                    self._panic(h, f)
+                if last is not None and h < last - 0.01:
+                    quiet = time.time()
+                last = h
+            self.dev.burst(*f.A("sword"), 4)
+            R.nap(0.25)
+        self._pet_until = time.time() + R.PET_KEEP_SEC
+        R.ui(f"👹 จบการสู้ (เลือด {last if last is None else format(last, '.0%')})")
+
+    def go_bag_box(self, *a, **kw):
+        """กระเป๋าเต็ม: ห้ามกดหินวาร์ป (พาไปบ้านฝั่งแร่เหล็ก) -> เดินกลับจุดเริ่ม (ข้างกล่อง Crystal Locker) แล้วหยุดรอผู้ใช้"""
+        self._save_stats(end="bag_full")
+        R.ui("🎒 กระเป๋าเต็ม → เดินกลับจุดเริ่มข้างกล่อง")
+        R.save_event("bagfull", self.frame(guard=False, fast=True))
+        ok = self.fast_walk(self.search_pt, 4, 15) if self.search_pt else False
+        raise R.Stop("กลับบ้านแล้ว กระเป๋าเต็ม รอเก็บของเข้ากล่อง" if ok else "กระเป๋าเต็ม เดินกลับกล่องไม่ถึง")
+
+    def _return_home(self, why, count=True):
+        if why.startswith("หนีมอน"):                              # เพิ่งหนีมา อย่าเดินกลับเข้าไปหามอน
+            return
+        return super()._return_home(why, count)
+
+
+def _t():
+    return time.time()
+
+
+install()
+
+if __name__ == "__main__":
+    sys.exit(R.main())

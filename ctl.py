@@ -86,6 +86,13 @@ BOTS = {
         "group": "game",
         "allowed": {},
     },
+    "crystal": {                                             # บอทแร่คริสตัล: เลี่ยงมอน โดนตีเดินหนีก่อน
+        "cmd": [PY, "crystal_ore.py", "run", "--no-countdown"],
+        "log": os.path.join("debug", "bot.log"),
+        "group": "game",
+        "soft_stop": [PY, "rock_loop.py", "stop"],
+        "allowed": {"--max-rounds": r"\d{1,4}", "--pos": r"\d{3,6},\d{3,6}"},
+    },
     "watch": {                                               # ยืนดูอย่างเดียว จับภาพครบวันในเกม ไม่เดิน ไม่ตี
         "cmd": [PY, "watch.py", "run"],
         "log": os.path.join("debug", "bot.log"),
