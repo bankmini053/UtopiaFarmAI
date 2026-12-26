@@ -338,7 +338,7 @@ class CrystalOre(I.IronOre):
         if p and math.hypot(p[0] - HOME_PT[0], p[1] - HOME_PT[1]) < 10:      # เริ่มรันจากที่บ้าน: ออกไปทุ่งก่อน (กลางคืนรอที่บ้าน)
             self.search_pt, self._start_home = FIELD_PT, True
             self.home_pt, self._safe_place = HOME_PT, True
-        elif p and math.hypot(p[0] - FIELD_PT[0], p[1] - FIELD_PT[1]) < 90:      # เริ่มกลางทุ่ง: จุดกลางต้องไม่ใช่ที่ยืนตอนเริ่ม (26 ธ.ค. 19:10 เริ่มในดงโกเลม เช้ามาเดินฝ่ากลับไปที่เดิม 3 นาที)
+        elif p and math.hypot(p[0] - FIELD_PT[0], p[1] - FIELD_PT[1]) < 500:      # เริ่มกลางทุ่ง: จุดกลางต้องไม่ใช่ที่ยืนตอนเริ่ม (26 ธ.ค. 19:10 เริ่มในดงโกเลม เช้ามาเดินฝ่ากลับไปที่เดิม 3 นาที)
             self.search_pt = FIELD_PT
         R.ui(f"💎 บอทแร่คริสตัล: จำจุดแร่ไว้ {len(self.mem.spots)} จุด | เลี่ยงแร่ใกล้มอน โดนตีเดินหนีก่อน")
 

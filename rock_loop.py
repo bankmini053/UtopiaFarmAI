@@ -6358,6 +6358,12 @@ def main():
                 ui(f"⏹ เลิกเฝ้า: {e2}")
     except KeyboardInterrupt:
         ui("⏹ หยุด (Ctrl+C)")
+    try:                                                     # หยุดกลางการลากจอย = นิ้วค้าง ตัวละครวิ่งเองไม่หยุด (27 ธ.ค. 00:19 วิ่งลงทะเล)
+        if not args.image and not getattr(bot, "_homed", False) and sword_present(dev.last)[0]:
+            x, y = dev.last.to_touch(*dev.last.A("joy_center"))
+            dev.sh(f"input tap {x} {y}", timeout=6)
+    except (Exception, Stop) as e:                           # noqa
+        log(f"[หยุด] ปล่อยจอยไม่สำเร็จ: {e}")
     QUIET = False
     save_pos_ref()
     ui(f"📊 ตี {bot.stats['ตีสำเร็จ']} │ เก็บ {bot.stats['เก็บ']} │ บ้าน {bot.stats['กลับบ้านสำเร็จ']} │ รอบ {bot.stats['รอบ']}")

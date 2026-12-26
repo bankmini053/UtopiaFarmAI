@@ -100,6 +100,13 @@ BOTS = {
         "soft_stop": [PY, "watch.py", "stop"],
         "allowed": {"--min": r"\d{1,3}", "--turn": r"[0-3]", "--rounds": None},
     },
+    "warp": {                                                # กดหินวาร์ปกลับบ้านครั้งเดียวแล้วจบ
+        "cmd": [PY, "warp.py", "run"],
+        "log": os.path.join("debug", "bot.log"),
+        "group": "game",
+        "soft_stop": [PY, "warp.py", "stop"],
+        "allowed": {},
+    },
     "rec": {
         "cmd": [PY, "share_debug.py", "--record"],
         "log": None,
