@@ -86,6 +86,13 @@ BOTS = {
         "group": "game",
         "allowed": {},
     },
+    "watch": {                                               # ยืนดูอย่างเดียว จับภาพครบวันในเกม ไม่เดิน ไม่ตี
+        "cmd": [PY, "watch.py", "run"],
+        "log": os.path.join("debug", "bot.log"),
+        "group": "game",
+        "soft_stop": [PY, "watch.py", "stop"],
+        "allowed": {"--min": r"\d{1,3}"},
+    },
     "rec": {
         "cmd": [PY, "share_debug.py", "--record"],
         "log": None,
