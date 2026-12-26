@@ -5030,7 +5030,7 @@ class RockLoop:
         switch_n = long_n = 0
         long_ref = None                                           # long2: ระยะก่อนลากยาวครั้งล่าสุด (ลากแล้วไม่ใกล้ขึ้น = เลิกลาก)
         diag_walked, diag_prev = False, None
-        near_tried = False
+        near_tried = 0
         for step in range(APPROACH_MAX_STEPS):
             fr = self.frame()
             feet = fr.A("char_feet")
@@ -5179,8 +5179,8 @@ class RockLoop:
                     last, last_dist = tgt["base"], None
                     diag_prev, diag_walked = dist, True
                     continue
-                if not inlane and NEAR_TURN and not near_tried and self.near_pixels(fr) >= NEAR_TURN:
-                    near_tried = True                            # crystal17: ตัวละครยืนชิดแร่ แต่เห็นเป็นหลายชิ้นซ้าย/ขวา หมุนตามไปมา 35 วิ
+                if not inlane and NEAR_TURN and near_tried < 3 and self.near_pixels(fr) >= NEAR_TURN:
+                    near_tried += 1                             # crystal17: ตัวละครยืนชิดแร่ แต่เห็นเป็นหลายชิ้นซ้าย/ขวา หมุนตามไปมา 35 วิ
                     if self.probe_hit():
                         ui("📍 ชิดแร่อยู่แล้ว → ตีเลย ไม่ต้องหมุน")
                         return self._arrived(self.frame(fast=True))
