@@ -3098,7 +3098,8 @@ def find_tpl(fr, name, roi, thr):
 TRASH_STONE = False            # บอทแร่แต่ละชนิดเปิดเอง (iron_ore เปิด)
 BAG_BTN = (871, 678)           # ไอคอนกระเป๋าท้ายแถบล่าง (กลางวงแหวน)
 TRASH_WAIT = 0.9               # รอหน้าต่างเปลี่ยน (วินาที)
-TRASH_MIN_ORES = 12            # ลบแล้วเต็มอีกภายในไม่ถึงกี่ก้อน = หินเหลือน้อยแล้ว ของอื่นเต็ม -> กลับบ้าน
+TRASH_MIN_ORES = 1             # ผู้ใช้สั่ง 26 ธ.ค.: เต็ม = ลบหินทุกครั้ง ลบแล้วยังเต็ม (ยังไม่ได้แร่เพิ่ม) ถึงกลับบ้าน
+TRASH_TEST = False             # ผู้ใช้สั่ง 26 ธ.ค.: ลบหินเฉพาะตอนกระเป๋าเต็ม ไม่ต้องลองก่อน
 TRASH_TEST_ORES = 3            # ลองจริงหนึ่งครั้งหลังเก็บได้กี่ก้อน (หินยังน้อย) พลาดก็ปิดระบบนี้ กลับบ้านแบบเดิม
 
 
@@ -4123,7 +4124,7 @@ class RockLoop:
             return False
         ores = self.stats.get("เก็บ", 0)
         if ores - getattr(self, "_trash_at", -999) < TRASH_MIN_ORES:
-            ui("🗑 หินเหลือน้อยแล้ว แร่เต็มกระเป๋า → กลับบ้านฝากแร่")
+            ui("🗑 ลบหินแล้วกระเป๋ายังเต็ม → กลับบ้านฝากแร่")
             self._trash_at = -999
             return False
         if not self.trash_stone("กระเป๋าเต็ม"):
@@ -5854,7 +5855,7 @@ class RockLoop:
             self._restore_tilt()                                   # ตีเสร็จแล้ว ค่อยคืนกล้อง (ถ้าเจอแร่ตอนก้ม/เงยกล้อง)
             if getattr(self, "bag_full", False):
                 self.go_bag_box()
-            elif ok and TRASH_STONE:
+            elif ok and TRASH_STONE and TRASH_TEST:
                 self.trash_test()
             if ok:
                 self.go_search()
