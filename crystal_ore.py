@@ -365,7 +365,9 @@ class CrystalOre(I.IronOre):
             return
         hp = R.player_hp(fr)
         prev, self._php = getattr(self, "_php", None), hp
-        if not getattr(self, "_safe_place", False) and time.time() - getattr(self, "_near_t", 0.0) > 0.8:
+        c = R.POS_TRUST[0]
+        at_home = bool(c) and math.hypot(c[0] - HOME_PT[0], c[1] - HOME_PT[1]) < 16      # ผนัง/ของในบ้านสีเหมือนมอน: แถวบ้านถอยเฉพาะตอนโดนตีจริง
+        if not at_home and not getattr(self, "_safe_place", False) and time.time() - getattr(self, "_near_t", 0.0) > 0.8:
             self._near_t = time.time()
             m = huge_monster(fr)
             if m:                                                # ใหญ่คับจอ = ชิดตัวแล้ว ไม่ต้องรอดูซ้ำ
@@ -546,10 +548,17 @@ class CrystalOre(I.IronOre):
             raise R.Stop(f"กลับบ้านแล้ว แต่บ้าน {self.home_pt} ห่างจุดขุด {d:.0f} ช่อง เดินกลับเองไม่ได้")
         if d > 8:
             R.ui(f"🚶 เดินจากบ้านไปจุดขุด ({d:.0f} ช่อง)")
-            for _ in range(2):
-                if self.fast_walk(self.search_pt, 8, WALK_STEPS):
+            for k in range(4):
+                if self.fast_walk(self.search_pt, 8, 14, first_ms=1200):
                     return
+                R.ui(f"🏠 ออกจากบ้านไม่สำเร็จ (ครั้งที่ {k + 1}) → วาร์ปมาตั้งต้นใหม่")
+                R.save_event("home_lost", self.frame(guard=False, fast=True))
+                if k < 3 and self._warp_home("หลงในบ้าน"):
+                    self._safe_place = False
             raise R.Stop("กลับบ้านแล้ว แต่เดินไปจุดขุดไม่ถึง")
+
+    def _no_turn(self, pos):
+        return math.hypot(pos[0] - HOME_PT[0], pos[1] - HOME_PT[1]) < 24
 
     def explore(self):
         """มองรอบตัวแล้วไม่เจอแร่: ไปจุดที่เคยเห็นคริสตัลเยอะและไม่มีมอนก่อน ไม่งั้นเดินสุ่มแบบเดิม"""
