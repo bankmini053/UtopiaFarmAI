@@ -581,20 +581,6 @@ class CrystalOre(I.IronOre):
     def _hot_near(self, q):
         return any(h[2] > _t() and math.hypot(q[0] - h[0], q[1] - h[1]) < HOT_R for h in self._hot)
 
-    def _return_home(self, why, count=True):
-        """หลุดพื้นที่: มืดแล้ว = กลับบ้านรอเช้า / อยู่หลังบ้าน = วาร์ปมาหน้าบ้านแทนเดินอ้อมกำแพง (26 ธ.ค. 21:07 เดินวนหลังบ้าน 6 นาทีจนตี 2)"""
-        if self._is_night():
-            return self._wait_night()
-        c = R.POS_TRUST[0]
-        if c and c[1] > HOME_PT[1] + 2 and self._warp_home("อยู่หลังบ้าน"):
-            armed, self._area_armed = getattr(self, "_area_armed", False), False
-            try:
-                return self._walk_to_field()
-            finally:
-                self._area_armed = armed
-                self._last_prog_t = time.time()
-        return super()._return_home(why, count)
-
     def _wait_night(self):
         R.ui(f"🌙 {R.fmt_min(self.clock.now_minutes())} ใกล้เวลามอนกลางคืน → กลับบ้าน รอถึง {R.fmt_min(NIGHT[1])}")
         armed, self._area_armed = getattr(self, "_area_armed", False), False
@@ -663,6 +649,20 @@ class CrystalOre(I.IronOre):
         return self.search_pt or default
 
     def _return_home(self, why, count=True):
+        """หลุดพื้นที่: มืดแล้ว = กลับบ้านรอเช้า / อยู่หลังบ้าน = วาร์ปมาหน้าบ้านแทนเดินอ้อมกำแพง (26 ธ.ค. 21:07 เดินวนหลังบ้าน 6 นาทีจนตี 2)"""
+        if self._is_night():
+            return self._wait_night()
+        c = R.POS_TRUST[0]
+        if c and c[1] > HOME_PT[1] + 2 and self._warp_home("อยู่หลังบ้าน"):
+            armed, self._area_armed = getattr(self, "_area_armed", False), False
+            try:
+                return self._walk_to_field()
+            finally:
+                self._area_armed = armed
+                self._last_prog_t = time.time()
+        return self._return_walk(why, count)
+
+    def _return_walk(self, why, count=True):
         if why.startswith("หนีมอน"):                              # เพิ่งหนีมา อย่าเดินกลับเข้าไปหามอน
             return
         return super()._return_home(why, count)
