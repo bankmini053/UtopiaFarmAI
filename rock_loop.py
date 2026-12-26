@@ -242,6 +242,7 @@ KILL_AFTER_STOP = 4.0         # สั่งหยุดแล้วโปรแ
 STUCK_FRAME_DIFF = 2.0
 NEAR_BOX = (430, 330, 790, 640)     # รอบตัวละคร: ถ้ามีสีหินเยอะ = หินอยู่ติดตัวแล้ว (หินใหญ่จนบังตัว/ถูกตัดทิ้ง)
 NEAR_PIX = 9000                     # พื้นที่สีหิน (px อ้างอิง) ในกรอบด้านบนที่ถือว่า 'ถึงหินแล้ว'
+NEAR_TURN = 0                       # crystal17: ก่อนหมุนเข้าเส้น ถ้าสีแร่รอบตัวถึงค่านี้ ลองตีก่อน (0 = ปิด)
 RELOCK_NEAR = 240             # เดินเข้าใกล้ก้อนที่ล็อกจนห่างไม่เกินนี้ (px อ้างอิง) แล้วก้อนนั้นหาย/ไปล็อกก้อนที่ไกลกว่ามาก = ก้อนเดิมเข้าเขตตัวละคร (ถึงแล้ว) ไม่ใช่เปลี่ยนเป้า
 RELOCK_JUMP = 70              # ระยะที่เห็นเพิ่มขึ้นเกินนี้หลังเดินเข้าหา ถือว่าเป็นหินคนละก้อน
 LOST_NEAR_DIST = 330                # หินหายตอนห่างไม่เกินนี้ = เดินชนติดแล้ว (ไม่ใช่หลุดจอ) -> ตีเลย
@@ -5029,6 +5030,7 @@ class RockLoop:
         switch_n = long_n = 0
         long_ref = None                                           # long2: ระยะก่อนลากยาวครั้งล่าสุด (ลากแล้วไม่ใกล้ขึ้น = เลิกลาก)
         diag_walked, diag_prev = False, None
+        near_tried = False
         for step in range(APPROACH_MAX_STEPS):
             fr = self.frame()
             feet = fr.A("char_feet")
@@ -5177,6 +5179,11 @@ class RockLoop:
                     last, last_dist = tgt["base"], None
                     diag_prev, diag_walked = dist, True
                     continue
+                if not inlane and NEAR_TURN and not near_tried and self.near_pixels(fr) >= NEAR_TURN:
+                    near_tried = True                            # crystal17: ตัวละครยืนชิดแร่ แต่เห็นเป็นหลายชิ้นซ้าย/ขวา หมุนตามไปมา 35 วิ
+                    if self.probe_hit():
+                        ui("📍 ชิดแร่อยู่แล้ว → ตีเลย ไม่ต้องหมุน")
+                        return self._arrived(self.frame(fast=True))
                 if not inlane:
                     save_live(draw_track(fr, rocks, tgt, off, False, dist))
                     ui(f"🔴 หินอยู่{side} {abs(off):.0f}px นอกเส้น → หมุนกล้องให้เข้าเส้น")

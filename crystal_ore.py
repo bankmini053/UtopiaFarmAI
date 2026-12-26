@@ -285,6 +285,7 @@ def install():
     if not hasattr(R, "_pick_state0"):
         R._pick_state0 = R.pickaxe_state
     R.pickaxe_state = pickaxe_state
+    R.NEAR_TURN = 4500
     R.HP_FROM_LEFT = True                          # ลูกศรแดงซ้ายของแร่ทับปลายแถบเลือด อ่านเป็นเหลือ 80-95% ทั้งที่แร่แตกแล้ว
     R.RED_LO = ((0, 110, 130), (3, 255, 255))       # หลอดเลือดแร่จริง hue 172-176 / ทรายหลังแถบโปร่ง 13-17 บางจุดหลุดมาถึง 9 (แร่แตกแล้วยังอ่านได้ 80% ตีลมนาทีเต็ม แล้วไม่เก็บของ)
     R.find_rocks = find_crystals
