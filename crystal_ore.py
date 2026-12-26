@@ -260,6 +260,7 @@ def install():
     R.DEPOSIT_ORES = tuple(R.DEPOSIT_ORES) + ("ore_bluecrystal",)
     R.PET_ALWAYS = True                             # ผู้ใช้เรียกออกมาเองก่อนสั่งรัน 18:06 -> เรียกไว้ข้างตัวตลอดเหมือนบอทเหล็ก
     R.CHAR_EXCLUDE = (508, 262, 654, 575)           # ผม/มงกุฎสีฟ้าอยู่เหนือกรอบเดิม ถูกอ่านเป็นแร่แล้วเดินตรงไปชนมอน (26 ธ.ค. 17:18)
+    R.RED_LO = ((0, 110, 130), (3, 255, 255))       # หลอดเลือดแร่จริง hue 172-176 / ทรายหลังแถบโปร่ง 13-17 บางจุดหลุดมาถึง 9 (แร่แตกแล้วยังอ่านได้ 80% ตีลมนาทีเต็ม แล้วไม่เก็บของ)
     R.find_rocks = find_crystals
     R.rock_mask = crystal_mask
     R.name_verdict = crystal_verdict
@@ -282,6 +283,13 @@ class CrystalOre(I.IronOre):
 
     def same_ore_color(self, fr, rock):
         return True
+
+    def chop_until_empty(self):
+        end = super().chop_until_empty()
+        if end in ("lost", "timeout"):                           # แถบหายไปเฉยๆ: แร่น่าจะแตกแล้ว -> กดมือเก็บของดูก่อนทิ้ง
+            R.ui("🖐 แถบแร่หาย → ลองเก็บของก่อน")
+            return "gone"
+        return end
 
     def _pet_try(self):
         return
