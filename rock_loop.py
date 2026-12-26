@@ -2986,7 +2986,17 @@ APPROACH_BUDGET = 75.0
 
 def far_step_ms(d):
     """fast1: เดินเฉียงก้าวละกี่ ms ตามระยะในภาพ (วัดจากล็อกจริง 25 ธ.ค.: จากระยะ 225/275/325 px ต้องเดินอีกอย่างน้อย 1000/1000/1500 ms ถึงจะชิด)"""
+    if LONG_WALK:                                                # long1: ไกล = ลากยาวทีเดียว ใกล้แล้วค่อยเดินทีละนิดเหมือนเดิม (ผู้ใช้สั่ง 26 ธ.ค. 14:54)
+        for lim, ms in LONG_STEPS:                               # วัด 262 ก้าว 26 ธ.ค.: ระยะในภาพลด ~34 px/วิ (ไกลกว่า 350 ลดแค่ 10-20) -> ก้าวเดิม 1400ms ต้องหยุดดูภาพหลายรอบ
+            if d >= lim:
+                return ms
     return 1400 if d >= 325 else 900 if d >= 275 else 750 if d >= 225 else 500
+
+
+LONG_WALK = True
+LONG_STEPS = ((425, 4000), (375, 3200), (325, 2400), (275, 1600))
+LONG_TOWN_X = 6366             # ยืนใกล้เมืองกว่านี้ ไม่ลากยาวเกิน 1400 (กันหลุดเข้าเมือง)
+LONG_PX_S = 34.0
 
 
 def k_report(bot, rnd, rock):
@@ -3052,6 +3062,123 @@ def find_tpl(fr, name, roi, thr):
         if best is None or v > best[0]:
             best = (float(v), x1 + loc[0] + tt.shape[1] // 2, y1 + loc[1] + tt.shape[0] // 2)
     return best if best and best[0] >= thr else None
+
+
+# --- trash1 (ผู้ใช้สั่ง 26 ธ.ค. 14:52): กระเป๋าเต็ม -> เปิดกระเป๋า กดหิน กด Destroy ยืนยัน ปิด แล้วขุดต่อ ไม่ต้องกลับบ้านทุกรอบ
+# ลบแล้วหายถาวร: ลบได้เฉพาะช่องที่ "รูป" ตรงหินเทา และ "ชื่อ" อ่านได้ว่า Stone X <จำนวน> ทั้งในหน้าข้อมูลและหน้ายืนยัน
+TRASH_STONE = False            # บอทแร่แต่ละชนิดเปิดเอง (iron_ore เปิด)
+BAG_BTN = (871, 678)           # ไอคอนกระเป๋าท้ายแถบล่าง (กลางวงแหวน)
+TRASH_WAIT = 0.9               # รอหน้าต่างเปลี่ยน (วินาที)
+TRASH_MIN_ORES = 12            # ลบแล้วเต็มอีกภายในไม่ถึงกี่ก้อน = หินเหลือน้อยแล้ว ของอื่นเต็ม -> กลับบ้าน
+TRASH_TEST_ORES = 3            # ลองจริงหนึ่งครั้งหลังเก็บได้กี่ก้อน (หินยังน้อย) พลาดก็ปิดระบบนี้ กลับบ้านแบบเดิม
+
+
+def _white_text(img, k=3, s_max=60, v_min=175):
+    """ตัวหนังสือขาว -> ดำบนพื้นขาว (อ่านแม่นกว่าส่งภาพตรงๆ เพราะพื้นหลังโปร่งแสง)"""
+    h = cv2.cvtColor(cv2.resize(img, None, fx=k, fy=k, interpolation=cv2.INTER_CUBIC), cv2.COLOR_BGR2HSV)
+    return np.where((h[..., 1] <= s_max) & (h[..., 2] >= v_min), 0, 255).astype(np.uint8)
+
+
+def ocr_words(img, psm=11):
+    """-> [(คำตัวเล็ก, x, y กลางคำ, กว้าง)] ตัวหนังสือสว่าง (ลองหลายเกณฑ์) และตัวมืดบนปุ่มขาว"""
+    out = []
+    if pytesseract is None or not HAS_TESS or img.size == 0:
+        return out
+    k = 3
+    g = cv2.resize(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), None, fx=k, fy=k, interpolation=cv2.INTER_CUBIC)
+    for t in (_white_text(img, k), _white_text(img, k, 70, 200), cv2.threshold(g, 150, 255, cv2.THRESH_BINARY)[1]):
+        d = pytesseract.image_to_data(cv2.copyMakeBorder(t, 15, 15, 15, 15, cv2.BORDER_CONSTANT, value=255), config=f"--psm {psm}", output_type=pytesseract.Output.DICT)
+        for w, x, y, ww, hh in zip(d["text"], d["left"], d["top"], d["width"], d["height"]):
+            w = re.sub(r"[^a-z0-9]", "", w.lower())
+            if w:
+                out.append((w, (x - 15 + ww / 2.0) / k, (y - 15 + hh / 2.0) / k, ww / k))
+    return out
+
+
+def white_buttons(fr, roi):
+    """ปุ่มสี่เหลี่ยมขาว (มีตัวหนังสือมืด) ใน roi สัดส่วนจอ -> [(x, y, w, h)] ซ้ายไปขวา"""
+    x0, y0, x1, y1 = int(roi[0] * fr.w), int(roi[1] * fr.h), int(roi[2] * fr.w), int(roi[3] * fr.h)
+    h = cv2.cvtColor(fr.img[y0:y1, x0:x1], cv2.COLOR_BGR2HSV)
+    m = ((h[..., 1] < 30) & (h[..., 2] > 215)).astype(np.uint8)
+    m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
+    n, _, st, _ = cv2.connectedComponentsWithStats(m)
+    out = []
+    for i in range(1, n):
+        x, y, w, hh, a = st[i]
+        if 55 * fr.sy <= w <= 170 * fr.sy and 26 * fr.sy <= hh <= 60 * fr.sy and a >= 0.8 * w * hh:
+            out.append((x0 + x, y0 + y, w, hh))
+    return sorted(out)
+
+
+def _like(a, b, thr):
+    return difflib.SequenceMatcher(None, a, b).ratio() >= thr
+
+
+def stone_title(img, thr=0.88):
+    """หัวข้อของชิ้นที่เลือก = 'Stone X <n>' เท่านั้น -> n | None (คำหน้า X ต้องมีคำเดียวและเป็น stone; ต้องอ่านได้เลขเดียวกัน 2 ครั้ง)"""
+    if pytesseract is None or not HAS_TESS or img.size == 0:
+        return None
+    g = cv2.resize(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
+    got = Counter()
+    for t in (_white_text(img), _white_text(img, 3, 60, 200), cv2.threshold(g, 185, 255, cv2.THRESH_BINARY_INV)[1], cv2.threshold(g, 205, 255, cv2.THRESH_BINARY_INV)[1], g, 255 - g):
+        for line in pytesseract.image_to_string(cv2.copyMakeBorder(t, 15, 15, 15, 15, cv2.BORDER_REPLICATE), config="--psm 6").lower().splitlines():
+            m = re.search(r"([a-z' -]+?)\s*[x\u00d7]\s*(\d{1,4})\s*$", line.strip(" .|_-"))
+            if not m:
+                continue
+            ws = [w for w in m.group(1).split() if len(w) > 2]
+            if len(ws) == 1 and _like("stone", ws[0], thr):
+                got[int(m.group(2))] += 1
+    top = got.most_common(1)
+    return top[0][0] if top and top[0][1] >= 2 else None
+
+
+def find_bag_stone(fr):
+    """หน้ากระเป๋า: ช่องหินเทา -> (คะแนน, x, y) | None (ช่องในหน้านี้ใหญ่กว่าหน้ากล่อง จึงลองหลายขนาด)"""
+    t = _home_tpl("ore_stone")
+    if t is None:
+        return None
+    sub = fr.img[int(70 * fr.sy):int(625 * fr.sy), :int(0.58 * fr.w)]
+    best = None
+    for k in (1.0, 1.06, 1.12, 1.18, 1.24, 0.94):
+        tt = cv2.resize(t, None, fx=1.058 * fr.sy * k, fy=fr.sy * k, interpolation=cv2.INTER_AREA)
+        th, tw = tt.shape[:2]
+        res = cv2.matchTemplate(sub, tt, cv2.TM_CCOEFF_NORMED)
+        want = tt.reshape(-1, 3).mean(axis=0)
+        for _ in range(6):
+            _, v, _, (lx, ly) = cv2.minMaxLoc(res)
+            if v < 0.62 or (best and v <= best[0]):
+                break
+            got = sub[ly:ly + th, lx:lx + tw].reshape(-1, 3).mean(axis=0)
+            if float(np.abs(got - want).max()) <= ORE_COLOR_TOL:
+                best = (float(v), lx + tw // 2, int(70 * fr.sy) + ly + th // 2)
+                break
+            res[max(0, ly - th // 2):ly + th // 2 + 1, max(0, lx - tw // 2):lx + tw // 2 + 1] = -1.0
+    return best
+
+
+def find_destroy(fr, confirm=False):
+    """ปุ่ม Destroy -> (x, y) | None. หน้าข้อมูล = ปุ่มขาวซ้ายล่างของแผงขวา, confirm=True = หน้ายืนยันกลางจอ (ตัวหนังสือขาวบนปุ่มเทา)"""
+    if not confirm:
+        for x, y, w, h in white_buttons(fr, (0.48, 0.70, 0.98, 0.92)):
+            sub = fr.img[y:y + h, x:x + w]
+            g = cv2.resize(cv2.cvtColor(sub, cv2.COLOR_BGR2GRAY), None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
+            for t in (g, cv2.threshold(g, 150, 255, cv2.THRESH_BINARY)[1]):
+                if any(_like("destroy", re.sub("[^a-z]", "", q), 0.8) for q in pytesseract.image_to_string(t, config="--psm 7").lower().split()):
+                    return int(x + w // 2), int(y + h // 2)
+        return None
+    x0, y0 = int(0.33 * fr.w), int(0.61 * fr.h)
+    ws = ocr_words(fr.img[y0:int(0.70 * fr.h), x0:int(0.68 * fr.w)], psm=6)
+    cs = [w for w in ws if _like("cancel", w[0], 0.8) and w[3] < 130 * fr.sy]
+    ds = [w for w in ws if _like("destroy", w[0], 0.8) and 60 * fr.sy < w[3] < 130 * fr.sy]      # กล่องคำกว้างผิดปกติ = จุดกลางเพี้ยน ไม่ใช้
+    ds = [d for d in ds if cs and all(c[1] - d[1] > 120 * fr.sy for c in cs) and x0 + d[1] < 0.5 * fr.w]
+    return (int(x0 + ds[0][1]), int(y0 + ds[0][2])) if ds else None
+
+
+def bag_page_open(fr):
+    """หน้า Bag เปิดอยู่ (หัวข้อ Bag มุมซ้ายบน และไม่เห็นปุ่มดาบ)"""
+    if sword_present(fr)[0]:
+        return False
+    return any(_like("bag", w[0], 0.99) or w[0].endswith("kg") for w in ocr_words(fr.img[0:int(64 * fr.sy), :int(0.5 * fr.w)], psm=6))
 
 
 def find_ore_slot(fr, name, roi, thr):
@@ -3855,6 +3982,112 @@ class RockLoop:
             if ok:
                 return
         raise Stop("กระเป๋าเต็ม — กดหินวาร์ปกลับบ้านแล้ว รอเคลียร์ของ")
+
+    def _close_bag(self):
+        """กด X ขวาบนจนกลับหน้าเกม -> True | False"""
+        for k in range(5):
+            fr = self.frame(guard=False, fast=True)
+            if sword_present(fr)[0]:
+                return True
+            c = find_tpl(fr, "close_x", (900, 0, 1210, 75), 0.6)
+            if k % 2 == 1:                                          # หน้ายืนยันค้างบังอยู่ -> ปิดหน้านั้นก่อน
+                c = find_tpl(fr, "close_x", (680, 110, 900, 230), 0.6) or c
+            self.dev.tap(*((c[1], c[2]) if c else (int(CLOSE_X[0] * fr.sx), int(CLOSE_X[1] * fr.sy))))
+            nap(1.0)
+        return sword_present(self.frame(guard=False, fast=True))[0]
+
+    def trash_stone(self, why):
+        """trash1: เปิดกระเป๋า -> กดหิน -> Destroy -> ยืนยัน -> ปิด -> จำนวนที่ลบ (0 = ไม่ได้ลบ)"""
+        fr = self.frame(guard=False, fast=True)
+        hp = player_hp(fr)
+        if not sword_present(fr)[0] or (hp is not None and hp < 0.5):
+            return 0
+        ui(f"🗑 {why} → เปิดกระเป๋าลบหิน")
+        t0, total, step = time.time(), 0, "เปิดกระเป๋า"
+        try:
+            self.dev.tap(int(BAG_BTN[0] * fr.sx), int(BAG_BTN[1] * fr.sy))
+            ok = False
+            for _ in range(5):
+                nap(TRASH_WAIT)
+                fr = self.frame(guard=False, fast=True)
+                if bag_page_open(fr):
+                    ok = True
+                    break
+            save_event("trash1_bag", fr)
+            for _ in range(4 if ok else 0):                          # หินเกิน 999 = หลายช่อง
+                step = "หาช่องหิน"
+                m = find_bag_stone(fr)
+                if not m:
+                    break
+                self.dev.tap(m[1], m[2])
+                nap(TRASH_WAIT)
+                fr = self.frame(guard=False, fast=True)
+                save_event("trash2_item", fr)
+                step = "อ่านชื่อ Stone"
+                n = stone_title(fr.img[int(80 * fr.sy):int(190 * fr.sy), int(0.55 * fr.w):int(0.96 * fr.w)])
+                b = find_destroy(fr) if n else None
+                log(f"[ลบหิน] ช่อง {m} ชื่ออ่านได้ Stone X {n} ปุ่ม Destroy {b}")
+                if not n or not b:
+                    break
+                self.dev.tap(*b)
+                nap(TRASH_WAIT)
+                fr = self.frame(guard=False, fast=True)
+                save_event("trash3_ask", fr)
+                step = "หน้ายืนยัน"
+                n2 = stone_title(fr.img[int(190 * fr.sy):int(262 * fr.sy), int(0.425 * fr.w):int(0.66 * fr.w)], 0.74)
+                c = find_destroy(fr, confirm=True)
+                log(f"[ลบหิน] หน้ายืนยัน Stone X {n2} ปุ่ม {c}")
+                if n2 != n or not c:
+                    x = find_tpl(fr, "close_x", (700, 120, 860, 220), 0.6)
+                    if x:
+                        self.dev.tap(x[1], x[2])
+                        nap(0.8)
+                    break
+                self.dev.tap(*c)
+                total += n
+                nap(TRASH_WAIT + 0.4)
+                fr = self.frame(guard=False, fast=True)
+                step = "ครบ"
+            if ok:
+                save_event("trash4_after", fr)
+        except Stop:
+            raise
+        except Exception as e:
+            log(f"[ลบหิน] พลาดตอน{step} {e!r}")
+        if not self._close_bag():
+            save_event("trash_noclose", self.frame(guard=False, fast=True))
+            raise Stop("เปิดกระเป๋าแล้วปิดไม่ได้")
+        self._php = None
+        if total:
+            ui(f"🗑 ลบหินแล้ว {total} ก้อน ({time.time() - t0:.0f} วิ) → ขุดต่อ")
+        else:
+            ui(f"⚠️ ลบหินไม่สำเร็จ (ติดตอน{step})")
+        return total
+
+    def trash_when_full(self):
+        """กระเป๋าเต็ม -> ลบหินก่อน -> True = ขุดต่อได้ | False = กลับบ้านฝากแร่"""
+        if getattr(self, "_trash_off", False):
+            return False
+        ores = self.stats.get("เก็บ", 0)
+        if ores - getattr(self, "_trash_at", -999) < TRASH_MIN_ORES:
+            ui("🗑 หินเหลือน้อยแล้ว แร่เต็มกระเป๋า → กลับบ้านฝากแร่")
+            self._trash_at = -999
+            return False
+        if not self.trash_stone("กระเป๋าเต็ม"):
+            return False
+        self._trash_at = ores
+        nap(0.5)
+        self.bag_full = bool(bag_state(self.frame(guard=False, fast=True)) == "full" and self._bag_full_confirm())
+        return not self.bag_full
+
+    def trash_test(self):
+        """ลองจริงครั้งเดียวต่อการรัน ตอนหินยังน้อย: ใช้ไม่ได้ -> ปิดระบบ กลับบ้านแบบเดิม"""
+        if getattr(self, "_trash_tested", False) or self.stats.get("เก็บ", 0) < TRASH_TEST_ORES:
+            return
+        self._trash_tested = True
+        if not self.trash_stone("ลองระบบลบหิน"):
+            self._trash_off = True
+            ui("🗑 ปิดระบบลบหินรอบนี้ ใช้กลับบ้านฝากแร่แบบเดิม")
 
     @staticmethod
     def _menu_box_name(fr):
@@ -4704,6 +4937,22 @@ class RockLoop:
         c = self.rock_color(fr, rock)
         return bool(c) and abs(c[0] - oc[0]) <= 5 and abs(c[1] - oc[1]) <= 35
 
+    def _long_cap(self, ms, still):
+        """long1: ใกล้เขตเมือง หรือก้าวที่แล้วระยะไม่ลด (อาจติดของ) -> ไม่ลากยาว"""
+        c = getattr(self.nav, "last", None)
+        if ms > 1400 and c and c[0] < LONG_TOWN_X:
+            ms = 1400
+        return min(ms, 900) if still else ms
+
+    @staticmethod
+    def _after_walk(base, feet, ms):
+        """long1: ลากยาวแล้วหินเลื่อนเข้าหาตัวไปมาก -> จุดที่คาดว่าจะเห็นก้อนเดิม (กันไปจับก้อนอื่นที่อยู่แถวตำแหน่งเก่า)"""
+        if ms <= 1400:
+            return base
+        dx, dy = feet[0] - base[0], feet[1] - base[1]
+        k = min(0.55, LONG_PX_S * ms / 1000.0 / max(1.0, math.hypot(dx, dy)))
+        return base[0] + dx * k, base[1] + dy * k
+
     def approach(self, rock):
         """เดินเข้าหาหิน: หินซ้าย/ขวา -> หมุนกล้อง, อยู่กลาง -> เดินตรง, ติดของขวาง -> เบี่ยง, ชิดแล้ว (หินใหญ่บังตัว/หายตอนชิด) -> ตี"""
         d, lost, last = self.dev, 0, rock["base"]
@@ -4805,7 +5054,7 @@ class RockLoop:
             if tt >= 1.6:                                        # ไกล: เดินก้าวยาว ~60% ของระยะที่เหลือ แล้วคำนวณใหม่ทุกก้าว
                 ms = int(min(STEP_MS_MAX, max(ms, (tt - 0.6) * span * WALK_MS_PER_PX * 0.45)))
             if dist > 275 * fr.sy:                               # fast1: ไกลมาก ก้าวยาวขึ้น (หยุดดูภาพน้อยลง)
-                ms = max(ms, far_step_ms(dist / fr.sy))
+                ms = max(ms, self._long_cap(far_step_ms(dist / fr.sy), no_prog))
             if tt < 1.6:                                         # ใกล้แล้ว เดินสั้นๆ ให้ชิดเท้าพอดี ไม่เลยหิน
                 ms = int(min(ms, max(250, (tt - REACH_LEVELS[0]) * span * WALK_MS_PER_PX)))
             cx = tgt["bbox"][0] + tgt["bbox"][2] / 2.0
@@ -4848,13 +5097,13 @@ class RockLoop:
                     # เดินเฉียงเข้าหาหินเลย (ไม่ต้องหมุนกล้องให้ตรง) ทุกทิศ เลี่ยงต้นไม้บังทางตรงได้ คำนวณใหม่ทุกก้าว
                     diag_n += 1
                     ddx, ddy = tgt["base"][0] - feet[0], tgt["base"][1] - feet[1]
-                    ms_d = int(min(far_step_ms(dist / fr.sy), max(220, math.hypot(ddx, ddy) * WALK_MS_PER_PX * 0.5)))   # ก้าวไม่ยาวเกินจนหินหลุดรัศมีล็อก
+                    ms_d = int(min(self._long_cap(far_step_ms(dist / fr.sy), diag_still), max(220, math.hypot(ddx, ddy) * WALK_MS_PER_PX * 0.5)))   # ก้าวไม่ยาวเกินจนหินหลุดรัศมีล็อก
                     save_live(draw_track(fr, rocks, tgt, off, False, dist))
                     ui(f"↗️ เดินเฉียงเข้าหาหิน (เยื้อง {off:+.0f}px ห่าง {dist:.0f})")
                     log(f"[เดิน] เฉียง dx={ddx:+.0f} dy={ddy:+.0f} นาน {ms_d}ms")
                     d.joystick(ddx, ddy, ms_d)
                     nap(0.05)
-                    last, last_dist = tgt["base"], None
+                    last, last_dist = self._after_walk(tgt["base"], feet, ms_d), None
                     diag_prev, diag_walked = dist, True
                     continue
                 if not inlane:
@@ -4894,6 +5143,7 @@ class RockLoop:
             before = fr.img
             walked_last = abs(dx) < 1e-6 and dy < 0 or not self.cam.ok     # เดินตรงหน้า (หินต้องเลื่อนลงมาหาตัว)
             d.joystick(dx, dy, ms)
+            last = self._after_walk(last, feet, ms)
             nap(0.05)
             fr2 = d.grab()
             moved = fr2 is not None and frame_diff(before, fr2.img) >= STUCK_FRAME_DIFF
@@ -5535,6 +5785,8 @@ class RockLoop:
             self._restore_tilt()                                   # ตีเสร็จแล้ว ค่อยคืนกล้อง (ถ้าเจอแร่ตอนก้ม/เงยกล้อง)
             if getattr(self, "bag_full", False):
                 self.go_bag_box()
+            elif ok and TRASH_STONE:
+                self.trash_test()
             if ok:
                 self.go_search()
                 self.go_box()
