@@ -27,8 +27,8 @@ C_DB, C_DB_MEAN = -20, -30 # แร่: ฟ้ากว่าพื้น (แ�
 C_B, C_L = 117, 92         # แร่: สีฟ้า-ม่วงจริง และสว่าง (วัดครบวัน: แร่ L 105-190, มอน L 15-80)
 M_DL, M_DB, M_B, M_L = -16, -9, 124, 100    # มอน: มืดกว่าพื้น + ออกม่วงน้ำเงิน (เงาเนินทรายยังเป็นสีน้ำตาล)
 M_AREA = 120
-SAFE_MS = 1700.0           # แร่ต้องห่างมอนอย่างน้อยเท่านี้ (หน่วย = ms ที่เดิน, 1000 = ~2.8 ช่องพิกัด) ยืนห่าง ~1450 ทั้งวันมอนไม่ตี
-PATH_MS = 1400.0           # ทางเดินไปหาแร่ต้องห่างมอนอย่างน้อยเท่านี้
+SAFE_MS = 2600.0           # แร่ต้องห่างมอนอย่างน้อยเท่านี้ (หน่วย = ms ที่เดิน, 1000 = ~2.8 ช่องพิกัด) ยืนห่าง ~1450 ทั้งวันมอนไม่ตี
+PATH_MS = 2000.0           # ทางเดินไปหาแร่ต้องห่างมอนอย่างน้อยเท่านี้
 RUN_MS = 2200              # หนีครั้งละกี่ ms
 RUN_CLEAR = 4500.0         # หนีจนห่างมอนเท่านี้
 RUN_TRIES = 6
@@ -119,6 +119,26 @@ def find_monsters(fr):
     return out
 
 
+def big_monster(fr):
+    """มอนที่ยืนชิดกล้องจนเต็มจอ (ตัวใหญ่กว่าฉากหลัง หาแบบปกติไม่เจอ) -> ตำแหน่งพื้น | None ใช้เฉพาะตอนโดนตี (ผนังบ้านสีคล้ายกัน)"""
+    s = split_scene(fr)
+    lab, ok = s["lab"], s["ok"]
+    b75 = float(np.percentile(lab[..., 2][ok], 75))
+    m = ((lab[..., 2] < b75 - max(12.0, 0.5 * (b75 - 128.0))) & (lab[..., 0] < 150) & ~_blue(s)).astype(np.uint8)
+    m[:int(0.10 * m.shape[0])] = 0
+    m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+    n, _, st, cen = cv2.connectedComponentsWithStats(m, connectivity=8)
+    if n < 2:
+        return None
+    i = 1 + int(np.argmax(st[1:, 4]))
+    if st[i, 4] < 3500:
+        return None
+    x, y = cen[i][0] / HALF, min(0.74 * fr.h, (st[i, 1] + st[i, 3]) / HALF)
+    g = _ground(fr, x, y)
+    k = 900.0 / max(300.0, math.hypot(*g))
+    return {"bbox": tuple(int(v / HALF) for v in st[i, :4]), "base": (int(x), int(y)), "g": (g[0] * k, g[1] * k)}
+
+
 def _seg_dist(p, q):
     """ระยะจากมอน p ถึงเส้นทางเดินจากตัวเรา (0,0) ไป q"""
     n = q[0] ** 2 + q[1] ** 2
@@ -169,6 +189,9 @@ def find_crystals(fr, names=None, profiles=None, safe=True):
         base = (X + W // 2, Y + H)
         if base[1] < 0.10 * fr.h or base[1] > 0.87 * fr.h:
             continue
+        if W < 75 * fr.sx and H < 75 * fr.sy and 480 * fr.sx < base[0] < 735 * fr.sx and 300 * fr.sy < base[1] < 590 * fr.sy:
+            R.GATE_LAST["ติดตัวละคร"] = R.GATE_LAST.get("ติดตัวละคร", 0) + 1      # ผม/ขวานเรืองแสง
+            continue
         if not _on_sand(s, x, y, w, h, sand):
             R.GATE_LAST["ไม่ได้อยู่บนทราย"] = R.GATE_LAST.get("ไม่ได้อยู่บนทราย", 0) + 1
             continue
@@ -210,6 +233,7 @@ def install():
     R.TRASH_STONE = True                            # แร่นี้ให้หินด้วย: เต็มแล้วลบหิน ขุดต่อ (ผู้ใช้สั่ง 26 ธ.ค. 17:13)
     R.HOME_DEPOSIT = False                          # ยังไม่ได้ตั้งทางกลับกล่องที่นี่ -> เต็มแล้วหยุด
     R.PET_ALWAYS = False                            # สัตว์เลี้ยงเดินไปยั่วมอนได้ -> เรียกเฉพาะตอนหนีไม่พ้น
+    R.CHAR_EXCLUDE = (508, 262, 654, 575)           # ผม/มงกุฎสีฟ้าอยู่เหนือกรอบเดิม ถูกอ่านเป็นแร่แล้วเดินตรงไปชนมอน (26 ธ.ค. 17:18)
     R.find_rocks = find_crystals
     R.rock_mask = crystal_mask
     R.name_verdict = crystal_verdict
@@ -276,6 +300,9 @@ class CrystalOre(I.IronOre):
             for k in range(RUN_TRIES):
                 mons = sorted(find_monsters(fr), key=lambda m: math.hypot(*m["g"]))
                 near = [m for m in mons if math.hypot(*m["g"]) < RUN_CLEAR]
+                big = big_monster(fr)
+                if big:
+                    near = [big]
                 if quiet >= 1 and not near:
                     break
                 if near:                                         # ทิศตรงข้ามมอนทุกตัวที่อยู่ใกล้ (ตัวใกล้มีน้ำหนักมาก)

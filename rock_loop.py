@@ -2267,6 +2267,7 @@ def read_coords_once(fr):
 
 # digits1: เลขพิกัดเป็นตัวอักษรกว้างเท่ากัน อยู่ตำแหน่งเดิมเสมอ -> เทียบรูปเลข 0-9 ตรงช่องเลย (~10-30 มิลลิวินาที แทน tesseract 27 ครั้ง ~8 วิ)
 DIGIT_CX = (5.9, 18.3, 30.7, 43.1, 67.4, 79.8, 92.2, 104.6, 117.0)      # กลางช่องเลขทั้ง 9 ตัวใน ROI 146x32
+DIGIT_CX_BIG = (5.9, 18.3, 30.7, 43.1, 55.5, 79.8, 92.2, 104.6, 117.0)
 DIGIT_MIN, DIGIT_MARGIN = 0.80, 0.04       # คะแนนต่ำสุด/ห่างจากอันดับสองของทุกหลัก (ภาพจริง 15 ภาพ: >= 0.85 / >= 0.07) ไม่ถึง = ใช้ OCR เดิม
 _DIGITS = [None]
 
@@ -2283,8 +2284,9 @@ def read_coords_fast(fr):
         g = cv2.resize(roi, (146 * S, 32 * S), interpolation=cv2.INTER_CUBIC).min(axis=2)
         th = cv2.morphologyEx(g, cv2.MORPH_TOPHAT, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (17, 17))).astype(np.float32)
         q = np.pad(th, 40)
+        big = bool(COORD_REFS) and COORD_REFS[0][0] >= 10000                 # crystal3: ทะเลทราย x 5 หลัก y 4 หลัก (11442, 9325) เดิมอ่านแบบเร็วไม่ได้ ตกไป OCR ช้า 12 วิ/ครั้ง
         w, out = int(2 * hw * S), ""
-        for cx in DIGIT_CX:
+        for cx in (DIGIT_CX_BIG if big else DIGIT_CX):
             x0 = 40 + int(round((cx - hw) * S)) - pad
             c = q[40 + 5 * S - pad:40 + 26 * S + pad, x0:x0 + w + 2 * pad]
             sc = [float(cv2.matchTemplate(c, t, cv2.TM_CCOEFF_NORMED).max()) for t in _DIGITS[0]]
@@ -2292,8 +2294,8 @@ def read_coords_fast(fr):
             if sc[o[0]] < DIGIT_MIN or sc[o[0]] - sc[o[1]] < DIGIT_MARGIN:
                 return None
             out += str(int(o[0]))
-        x, y = int(out[:4]), int(out[4:])
-        return (x, y) if x >= 1000 and y >= 10000 else None
+        x, y = (int(out[:5]), int(out[5:])) if big else (int(out[:4]), int(out[4:]))
+        return (x, y) if (x >= 10000 and y >= 1000 if big else x >= 1000 and y >= 10000) else None
     except Exception as e:
         log(f"[พิกัด] อ่านแบบเร็วพลาด {e!r}")
         return None
