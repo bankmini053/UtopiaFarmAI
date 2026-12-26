@@ -2760,6 +2760,22 @@ class Camera:
         return sh
 
 
+TOWN_AHEAD = 25                   # town1: แร่ที่ยังเห็นไกล (> TOWN_FAR พิกเซล) หลังลากยาวแล้ว อยู่ห่างอย่างน้อยเท่านี้ (27 ธ.ค. 07:18 เดิน 26 หน่วย ระยะในภาพลดแค่ 309->262)
+TOWN_FAR = 270
+
+
+def heads_to_forbid(p0, p1):
+    """town1: เดินจาก p0 มา p1 แล้วถ้าเดินต่อทิศเดิมอีก TOWN_AHEAD หน่วยจะเข้าเขตต้องห้าม (เมือง) ไหม"""
+    if not p0 or not p1:
+        return False
+    dx, dy = p1[0] - p0[0], p1[1] - p0[1]
+    d = math.hypot(dx, dy)
+    if not 3 <= d <= 40:                                       # ยังไม่ขยับ / เลขอ่านเพี้ยน
+        return False
+    x, y = p1[0] + dx / d * TOWN_AHEAD, p1[1] + dy / d * TOWN_AHEAD
+    return any(x1 <= x <= x2 and y1 <= y <= y2 for x1, y1, x2, y2 in AREA_FORBID)
+
+
 def area_state(c, home):
     """fix79: พิกัดนี้ยังอยู่ในพื้นที่ขุดไหม -> (ระดับ, เหตุผล): 0 ปกติ / 1 ห่างเกิน PULL_BACK (ดึงกลับต้นรอบ) / 2 ห่างเกิน AREA_RADIUS (หลุด) / 3 เขตต้องห้าม (หยุด)"""
     if not c or not home:
@@ -5069,9 +5085,12 @@ class RockLoop:
         long_ref = None                                           # long2: ระยะก่อนลากยาวครั้งล่าสุด (ลากแล้วไม่ใกล้ขึ้น = เลิกลาก)
         diag_walked, diag_prev = False, None
         near_tried = 0
+        town_p0 = None
         for step in range(APPROACH_MAX_STEPS):
             fr = self.frame()
             feet = fr.A("char_feet")
+            if step == 0 and AREA_FORBID and getattr(self, "search_pt", None):
+                town_p0 = read_coords_fast(fr)
             walked_now, walked_last = walked_last, False
             if step >= 1 and self.near_pixels(fr) >= NEAR_PIX and (no_prog >= 2 or stalls >= 1 or (last_dist is not None and last_dist <= NEAR_TRUST_DIST * fr.sy)):
                 ui("📍 ชิดหินแล้ว (หินบังตัว/เดินไม่ไป) → กดตี")      # ตัวละครชิดหินก้อนหน้า (อาจไม่ใช่ก้อนที่ล็อก) ก็ตีก้อนนั้นเลย
@@ -5132,6 +5151,11 @@ class RockLoop:
                 log(f"[เดิน] ระยะกระโดด {diag_prev:.0f}->{dist:.0f} หลังเดินเฉียง = คนละก้อน เลิกตาม")
                 ui("🔁 ก้อนที่เล็งหายไป ไม่ตามก้อนไกล → หาใหม่รอบตัว")
                 return None
+            if town_p0 and long_n >= 1 and dist > TOWN_FAR * fr.sy and getattr(self, "_area_armed", False):
+                p_ = read_coords_fast(fr)
+                if heads_to_forbid(town_p0, p_):               # town1: เดินตามแร่ฝั่งเมืองจนถูกเรียกกลับ เสียครั้งละ 2-3 นาที -> เลิกตั้งแต่ต้นทาง กลับกลางทุ่ง
+                    log(f"[เดิน] แร่ไกล {dist:.0f} ทางเมือง {town_p0} -> {p_} เลิกตาม")
+                    raise AreaOut("แร่ที่เห็นอยู่ฝั่งเมือง")
             if switch_n < 3 and dist > 150 * fr.sy:                # เดินไปหาก้อนไกล แต่มีก้อนอื่นใกล้ตัวกว่าชัดเจน (เดินผ่านข้างๆ) -> เปลี่ยนมาตีก้อนนั้น
                 cl = [r for r in rocks if r is not tgt and math.hypot(r["base"][0] - tgt["base"][0], r["base"][1] - tgt["base"][1]) > 60 * fr.sx
                       and math.hypot(r["base"][0] - feet[0], r["base"][1] - feet[1]) < min(0.6 * dist, 230 * fr.sy)
