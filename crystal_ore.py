@@ -35,7 +35,7 @@ RUN_TRIES = 6
 HOT_SEC, HOT_R = 600.0, 12.0       # จุดที่โดนตี: ไม่กลับไปกี่วินาที / รัศมีกี่ช่อง
 
 # โซนปุ่ม/ข้อมูลบนจอ (อ้างอิง 1210x720) วัดจากภาพจริงที่จุดนี้: โซนของแร่เหล็กกว้างเกิน บังมอนกับแร่มุมซ้ายบน
-HUD = [(0, 0, 345, 85), (0, 85, 125, 125), (0, 205, 62, 382), (345, 0, 405, 52), (955, 0, 1210, 158), (930, 80, 965, 140),
+HUD = [(0, 0, 345, 85), (0, 85, 150, 150), (0, 205, 62, 382), (345, 0, 405, 52), (955, 0, 1210, 158), (930, 80, 965, 140),
        (940, 158, 1210, 222), (1040, 250, 1210, 292), (75, 465, 270, 625), (1000, 460, 1125, 620), (1135, 395, 1210, 465),
        (835, 400, 905, 470), (905, 310, 975, 375), (300, 535, 460, 580), (300, 582, 912, 720), (0, 690, 300, 720), (1100, 690, 1210, 720)]
 _CACHE = {"key": None}
@@ -136,6 +136,17 @@ def danger(g, mons):
     return None
 
 
+def _on_sand(s, x, y, w, h, thr):
+    """ใต้/ข้างฐานต้องเป็นทราย (ตัดอ่างน้ำสีฟ้า กระจกตู้ พื้นบ้านหินม่วง)"""
+    b = s["lab"][..., 2]
+    H, W = b.shape
+    for x1, y1, x2, y2 in ((x, y + h + 1, x + w, y + h + 9), (x - 14, y + h - 8, x - 3, y + h + 5), (x + w + 3, y + h - 8, x + w + 14, y + h + 5)):
+        q = b[max(0, y1):min(H, y2), max(0, x1):min(W, x2)]
+        if q.size >= 40 and float(np.median(q)) >= thr:
+            return True
+    return False
+
+
 def find_crystals(fr, names=None, profiles=None, safe=True):
     """แทน rock_loop.find_rocks: -> (แร่เรียงใกล้->ไกล, มาสก์)"""
     s = split_scene(fr)
@@ -144,6 +155,8 @@ def find_crystals(fr, names=None, profiles=None, safe=True):
     blobs, lab = _split_touching(m)
     mons = find_monsters(fr) if safe else []
     feet = fr.A("char_feet")
+    b75 = float(np.percentile(s["lab"][..., 2][s["ok"]], 75))
+    sand = b75 - max(10.0, 0.4 * (b75 - 128.0))
     R.GATE_LAST.clear()
     rocks = []
     for x, y, w, h, a, i in blobs:
@@ -154,7 +167,10 @@ def find_crystals(fr, names=None, profiles=None, safe=True):
             continue
         X, Y, W, H = [int(v / HALF) for v in (x, y, w, h)]
         base = (X + W // 2, Y + H)
-        if base[1] < 0.10 * fr.h:
+        if base[1] < 0.10 * fr.h or base[1] > 0.87 * fr.h:
+            continue
+        if not _on_sand(s, x, y, w, h, sand):
+            R.GATE_LAST["ไม่ได้อยู่บนทราย"] = R.GATE_LAST.get("ไม่ได้อยู่บนทราย", 0) + 1
             continue
         why = danger(_ground(fr, *base), mons)
         if why:
@@ -191,7 +207,7 @@ def install():
     R.AREA_FORBID, R.AREA_EXTRA = [], []
     R.LONG_TOWN = (-10 ** 6, 2.8)
     R.AREA_RADIUS, R.PULL_BACK = 60, 45
-    R.TRASH_STONE = False                           # ยังไม่รู้ว่าแร่นี้ให้หินไหม
+    R.TRASH_STONE = True                            # แร่นี้ให้หินด้วย: เต็มแล้วลบหิน ขุดต่อ (ผู้ใช้สั่ง 26 ธ.ค. 17:13)
     R.HOME_DEPOSIT = False                          # ยังไม่ได้ตั้งทางกลับกล่องที่นี่ -> เต็มแล้วหยุด
     R.PET_ALWAYS = False                            # สัตว์เลี้ยงเดินไปยั่วมอนได้ -> เรียกเฉพาะตอนหนีไม่พ้น
     R.find_rocks = find_crystals
@@ -316,8 +332,10 @@ class CrystalOre(I.IronOre):
 
     def go_bag_box(self, *a, **kw):
         """กระเป๋าเต็ม: ห้ามกดหินวาร์ป (พาไปบ้านฝั่งแร่เหล็ก) -> เดินกลับจุดเริ่ม (ข้างกล่อง Crystal Locker) แล้วหยุดรอผู้ใช้"""
+        if R.TRASH_STONE and self.trash_when_full():
+            return
         self._save_stats(end="bag_full")
-        R.ui("🎒 กระเป๋าเต็ม → เดินกลับจุดเริ่มข้างกล่อง")
+        R.ui("🎒 กระเป๋าเต็มด้วยแร่ → เดินกลับจุดเริ่มข้างกล่อง")
         R.save_event("bagfull", self.frame(guard=False, fast=True))
         ok = self.fast_walk(self.search_pt, 4, 15) if self.search_pt else False
         raise R.Stop("กลับบ้านแล้ว กระเป๋าเต็ม รอเก็บของเข้ากล่อง" if ok else "กระเป๋าเต็ม เดินกลับกล่องไม่ถึง")
