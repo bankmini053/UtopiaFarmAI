@@ -31,11 +31,11 @@ SAFE_MS = 3400.0           # แร่ต้องห่างมอนอย่
 PATH_MS = 2800.0           # ทางเดินไปหาแร่ต้องห่างมอนอย่างน้อยเท่านี้
 MON_K, MON_CAM = 1444.0, 4.0       # ขนาดมอนในภาพ -> ระยะ: ช่องพิกัด = 1444 / กว้าง(px) - 4 (มอนบนเนิน วัดจากพื้นได้ไกลเกินจริง 22 ช่อง ทั้งที่ห่างแค่ 4: 26 ธ.ค. 18:11)
 MS_UNIT = 357.0            # 1 ช่องพิกัด = เดินกี่ ms
-NEAR_BACK = 3.5            # กำลังขุดอยู่แล้วมอนใกล้กว่านี้ (ช่อง) = ถอยออกก่อนโดนตี
+NEAR_BACK = 5.0            # กำลังขุดอยู่แล้วมอนใกล้กว่านี้ (ช่อง) = ถอยออกก่อนโดนตี
 RUN_MS = 3800              # หนีครั้งละกี่ ms (ยาวและทางเดียว: 26 ธ.ค. 17:24 หนีสั้นๆ เปลี่ยนทิศทุกครั้ง วนอยู่ที่เดิม เลือด 87%->21%)
 RUN_CLEAR = 4500.0         # หนีจนห่างมอนเท่านี้
 RUN_TRIES = 6
-RUN_MIN = 2                # หนีอย่างน้อยกี่ช่วง (~21 ช่องพิกัด)
+RUN_MIN = 3                # หนีอย่างน้อยกี่ช่วง (~21 ช่องพิกัด)
 NIGHT = (23 * 60 + 10, 6 * 60 + 5)       # มอนกลางคืนเกิด 00:00-06:00 (ผู้ใช้บอก) เผื่อเวลาตีแร่ที่ค้างและร่ายวาร์ป (1 นาทีจริง = 80 นาทีเกม)
 HOT_SEC, HOT_R = 600.0, 12.0       # จุดที่โดนตี: ไม่กลับไปกี่วินาที / รัศมีกี่ช่อง
 
@@ -174,6 +174,30 @@ def big_monster(fr):
     g = _ground(fr, x, y)
     k = 900.0 / max(300.0, math.hypot(*g))
     return {"bbox": tuple(int(v / HALF) for v in st[i, :4]), "base": (int(x), int(y)), "g": (g[0] * k, g[1] * k)}
+
+
+def huge_monster(fr):
+    """มอนชิดตัวจนใหญ่คับจอ กลางวัน (26 ธ.ค. 18:57 โกเลมถูกหั่นเป็นชิ้นเล็กๆ เลยไม่รู้ตัว เลือดเหลือ 41%)"""
+    c = R.POS_TRUST[0]
+    if c and math.hypot(c[0] - HOME_PT[0], c[1] - HOME_PT[1]) < 18:      # ผนัง/บันไดบ้านสีเดียวกัน
+        return None
+    s = split_scene(fr)
+    lab = s["lab"]
+    if s["b75"] < 142:
+        return None
+    m = ((lab[..., 2] < 137) & (lab[..., 0] < 125) & ~_blue(s) & s["ok"]).astype(np.uint8)
+    m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
+    m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((7, 7), np.uint8))
+    n, _, st, cen = cv2.connectedComponentsWithStats(m, connectivity=8)
+    if n < 2:
+        return None
+    i = 1 + int(np.argmax(st[1:, 4]))
+    if st[i, 4] < 0.04 * m.size or st[i, 1] + st[i, 3] < 0.55 * m.shape[0]:
+        return None
+    x, y = cen[i][0] / HALF, min(0.74 * fr.h, (st[i, 1] + st[i, 3]) / HALF)
+    g = _ground(fr, x, y)
+    k = 1.5 * MS_UNIT / max(300.0, math.hypot(*g))
+    return {"bbox": tuple(int(v / HALF) for v in st[i, :4]), "base": (int(x), int(y)), "g": (g[0] * k, g[1] * k), "w": st[i, 2] / HALF, "units": 1.5}
 
 
 def _seg_dist(p, q):
@@ -341,7 +365,11 @@ class CrystalOre(I.IronOre):
         prev, self._php = getattr(self, "_php", None), hp
         if not getattr(self, "_safe_place", False) and time.time() - getattr(self, "_near_t", 0.0) > 0.8:
             self._near_t = time.time()
-            m = min(find_monsters(fr), key=lambda q: q["units"], default=None)
+            m = huge_monster(fr)
+            if m:                                                # ใหญ่คับจอ = ชิดตัวแล้ว ไม่ต้องรอดูซ้ำ
+                self._near_n = 1
+            else:
+                m = min(find_monsters(fr), key=lambda q: q["units"], default=None)
             self._near_n = getattr(self, "_near_n", 0) + 1 if m and m["units"] < NEAR_BACK and m["w"] > 150 else 0
             if self._near_n >= 2:                                # เห็นใกล้ 2 ครั้งติด
                 self._near_n = 0
@@ -418,7 +446,7 @@ class CrystalOre(I.IronOre):
     @staticmethod
     def _threats(fr):
         near = [m for m in find_monsters(fr) if math.hypot(*m["g"]) < RUN_CLEAR]
-        big = big_monster(fr)
+        big = huge_monster(fr) or big_monster(fr)
         return near + [big] if big else near
 
     @staticmethod
