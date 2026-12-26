@@ -113,6 +113,19 @@ def _ground(fr, x, y):
     return R.to_ground((x - f[0]) / fr.sy, (y - f[1]) / fr.sy)
 
 
+def _night_sky(lab):
+    """ฟ้า/ทะเลตอนมืด: สีกรมท่าเดียวกับแถบบนกลางจอ และเรียบ (26 ธ.ค. 17:52 เห็นเป็นมอน แล้ววิ่งหนีไปหาโกเลมตัวจริง)"""
+    f = lab.astype(np.float32)
+    H, W = f.shape[:2]
+    top = np.median(f[2:int(0.10 * H), int(0.36 * W):int(0.76 * W)].reshape(-1, 3), axis=0)
+    if top[0] > 110 or top[2] > 122:                             # กลางวัน หรือแถบบนไม่ใช่ฟ้า
+        return np.zeros((H, W), bool)
+    flat = np.abs(f[..., 0] - cv2.GaussianBlur(f[..., 0], (0, 0), 3)) < 5
+    sky = flat & (np.abs(f[..., 1] - top[1]) < 7) & (np.abs(f[..., 2] - top[2]) < 14) & (np.abs(f[..., 0] - top[0]) < 45)
+    sky = cv2.morphologyEx(sky.astype(np.uint8), cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+    return cv2.dilate(sky, np.ones((5, 5), np.uint8)) > 0
+
+
 def find_monsters(fr):
     """-> [{'bbox','base','g'}] มอนตัวใหญ่ในภาพ (g = ตำแหน่งบนพื้น หน่วย ms เดิน)"""
     s = split_scene(fr)
@@ -120,6 +133,7 @@ def find_monsters(fr):
     m = ((d[..., 0] < M_DL) & (lab[..., 2] < min(s["b75"] + M_DB, M_B + 0.3 * max(0.0, s["b75"] - 135))) & (lab[..., 0] < M_L) & ~_blue(s) & s["ok"]).astype(np.uint8)
     x1, y1, x2, y2 = [int(v * HALF) for v in fr.box((0, 325, 402, 412))]        # แถบชื่อเป้าฝั่งซ้าย
     m[y1:y2, max(0, x1):x2] = 0
+    m[_night_sky(lab)] = 0
     m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
     m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((11, 11), np.uint8))
     out = []
@@ -134,6 +148,8 @@ def find_monsters(fr):
         base = (int((x + w / 2.0) / HALF), int((y + h) / HALF))
         g, W = _ground(fr, *base), max(w, 0.95 * h) / HALF / fr.h * 720.0
         n, by_size = math.hypot(*g), max(0.5, MON_K / W - MON_CAM) * MS_UNIT
+        if base[1] < 0.35 * fr.h:                                # ฐานอยู่แถวเส้นขอบฟ้า = ไม่มีทางชิดตัว
+            by_size = max(by_size, 6.0 * MS_UNIT)
         if n > by_size:                                          # ตัวใหญ่ในภาพ = ใกล้จริง
             g = (g[0] * by_size / n, g[1] * by_size / n)
         out.append({"bbox": tuple(int(v / HALF) for v in (x, y, w, h)), "base": base, "g": g, "w": W, "units": min(n, by_size) / MS_UNIT})
