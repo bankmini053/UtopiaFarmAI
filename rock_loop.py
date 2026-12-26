@@ -3123,6 +3123,15 @@ def white_buttons(fr, roi):
     return sorted(out)
 
 
+def tap_continue(fr):
+    """เห็น "Tap to Continue.." กลางจอ -> จุดแตะ | None"""
+    x0, y0, x1, y1 = int(0.36 * fr.w), int(0.58 * fr.h), int(0.64 * fr.w), int(0.76 * fr.h)
+    for w in ocr_words(fr.img[y0:y1, x0:x1], psm=6):
+        if len(w[0]) >= 6 and _like("continue", w[0], 0.75):
+            return int(0.5 * fr.w), int(y0 + w[2])
+    return None
+
+
 def _like(a, b, thr):
     return difflib.SequenceMatcher(None, a, b).ratio() >= thr
 
@@ -3683,6 +3692,17 @@ class RockLoop:
                 break
             fr = self.dev.grab() or fr
             self._php = hp0
+        if not sword_present(fr)[0] and time.time() - getattr(self, "_popup_t", 0.0) > 1.5:
+            self._popup_t = time.time()                          # popup1: หน้าต่าง "New Item Unlocked ... Tap to Continue" บังปุ่มทั้งหมด (26 ธ.ค. 18:28 คิดว่าเกมผิดปกติแล้วกดออก)
+            for _ in range(3):
+                pt = tap_continue(fr)
+                if not pt:
+                    break
+                ui("🎁 หน้าต่างได้ของใหม่ → แตะเพื่อไปต่อ")
+                save_event("popup", fr)
+                self.dev.tap(*pt)
+                nap(1.0)
+                fr = self.dev.grab() or fr
         self.fr = fr
         self._watch_fight(fr)
         self._watch_hunger(fr)
@@ -4100,6 +4120,8 @@ class RockLoop:
     def trash_test(self):
         """ลองจริงครั้งเดียวต่อการรัน ตอนหินยังน้อย: ใช้ไม่ได้ -> ปิดระบบ กลับบ้านแบบเดิม"""
         if getattr(self, "_trash_tested", False) or self.stats.get("เก็บ", 0) < TRASH_TEST_ORES:
+            return
+        if not sword_present(self.frame(guard=False, fast=True))[0]:      # มีหน้าต่างบังอยู่ ลองใหม่ก้อนหน้า
             return
         self._trash_tested = True
         if not self.trash_stone("ลองระบบลบหิน"):
