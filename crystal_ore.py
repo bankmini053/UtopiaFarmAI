@@ -311,6 +311,7 @@ def install():
     R.pickaxe_state = pickaxe_state
     R.NEAR_TURN = 2800                             # สีคริสตัลรอบตัวเท่านี้ = ยืนชิดแร่ ลองตีก่อนหมุน (26 ธ.ค. 18:41 หมุนไปมา 2 นาที)
     R.ALIGN_MAX_TURNS = 5
+    R.TRUST_FAST = True
     R.HP_FROM_LEFT = True                          # ลูกศรแดงซ้ายของแร่ทับปลายแถบเลือด อ่านเป็นเหลือ 80-95% ทั้งที่แร่แตกแล้ว
     R.RED_LO = ((0, 110, 130), (3, 255, 255))       # หลอดเลือดแร่จริง hue 172-176 / ทรายหลังแถบโปร่ง 13-17 บางจุดหลุดมาถึง 9 (แร่แตกแล้วยังอ่านได้ 80% ตีลมนาทีเต็ม แล้วไม่เก็บของ)
     R.find_rocks = find_crystals
@@ -366,7 +367,7 @@ class CrystalOre(I.IronOre):
         hp = R.player_hp(fr)
         prev, self._php = getattr(self, "_php", None), hp
         c = R.POS_TRUST[0]
-        at_home = bool(c) and math.hypot(c[0] - HOME_PT[0], c[1] - HOME_PT[1]) < 16      # ผนัง/ของในบ้านสีเหมือนมอน: แถวบ้านถอยเฉพาะตอนโดนตีจริง
+        at_home = bool(c) and (math.hypot(c[0] - HOME_PT[0], c[1] - HOME_PT[1]) < 16 or c[1] > HOME_PT[1] + 2)      # หลังบ้านไม่มีโกเลม มีแต่ผนังสีเข้ม / ผนัง/ของในบ้านสีเหมือนมอน: แถวบ้านถอยเฉพาะตอนโดนตีจริง
         if not at_home and not getattr(self, "_safe_place", False) and time.time() - getattr(self, "_near_t", 0.0) > 0.8:
             self._near_t = time.time()
             m = huge_monster(fr)
@@ -408,7 +409,7 @@ class CrystalOre(I.IronOre):
         pos = R.POS_TRUST[0]
         quiet, last, head = 0, hp, None
         try:
-            for k in range(RUN_TRIES):
+            for k in range(2 if why else RUN_TRIES):                 # ถอยก่อนโดนตี: ไม่เกิน ~20 ช่อง ไม่งั้นหลุดไปหลังบ้าน
                 near = self._threats(fr)
                 if why and k >= 1:                               # ถอยก่อนโดนตี: พ้น 8 ช่องก็พอ ไม่ต้องวิ่งไกล
                     near = [m for m in near if math.hypot(*m["g"]) < 8 * MS_UNIT]

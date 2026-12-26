@@ -2250,6 +2250,9 @@ def vote_coords(reads):
     return int(digs[:4]), int(digs[4:])
 
 
+TRUST_FAST, _FAST_OK = False, [False]
+
+
 def read_coords_once(fr):
     """อ่านพิกัด แล้วซ่อมเลขเพี้ยนด้วยจุดอ้างอิง (ถ้ามี) -> (x, y) หรือ None"""
     try:
@@ -2261,6 +2264,14 @@ def read_coords_once(fr):
         if _n <= 5:
             log(f"[พิกัด] อ่านพังชั่วคราว: {type(e).__name__}: {e} | " + traceback.format_exc()[-600:].replace("\n", " / "))
         return None
+    if c and TRUST_FAST and _FAST_OK[0] and POS_TRUST[0] is not None \
+            and math.hypot(c[0] - POS_TRUST[0][0], c[1] - POS_TRUST[0][1]) <= 15 + 3.5 * max(0.0, time.time() - POS_TRUST[1]):
+        c2 = c                                               # crystal23: อ่านชัดทุกหลักและเดินถึงได้จริง ไม่ต้อง "ซ่อม" (26 ธ.ค. 21:06 หนีไกล 38 ช่อง แล้วเลขจริงถูกแก้ผิด เดินหลง)
+        TRUST_REJ[0] = 0
+        POS_TRUST[0], POS_TRUST[1], POS_TRUST[2] = c2, time.time(), MOVE_ACC[0]
+        if COORD_REFS:
+            COORD_REFS[0] = c2
+        return c2
     if c and POS_TRUST[0] is not None:
         c2 = snap_trust(c)
         TRUST_REJ[0] = TRUST_REJ[0] + 1 if c2 is None else 0
@@ -2323,6 +2334,7 @@ def read_coords_fast(fr):
 def _read_coords_raw(fr):
     """อ่านพิกัด 'x, y': (1) อ่านทีละตัวเลขแล้วโหวต (2) ทั้งบรรทัดหลายแบบแล้วโหวต -> (x, y) หรือ None"""
     c = read_coords_fast(fr)
+    _FAST_OK[0] = bool(c)
     if c:
         _LAST_LAYOUT[0] = "C"
         return c
@@ -4491,6 +4503,7 @@ class RockLoop:
         pos = rd()
         f, speed, known_speed, stuck, side = None, 0.003, False, 0, random.choice((-1, 1))
         acc, acc_ms = 0j, 0                                  # exit3: ก้าวทดสอบสั้นๆ ได้ทีละ 2 หน่วย รวมหลายก้าวจนรู้ทิศจอ
+        odd_n = 0
         for step in range(max_steps):
             if pos is None:
                 log("[เดินเร็ว] อ่านพิกัดไม่ได้")
@@ -4562,7 +4575,10 @@ class RockLoop:
                     if abs(err) <= 60 and real * turned > 0:
                         self._turn_k(self._turn_k() * (0.5 + 0.5 * max(0.6, min(1.7, turned / real))))
                     log(f"[เดินเร็ว] สั่งหัน {turned:+.0f}° ได้จริง ~{real:+.0f}° (ตัวคูณ {self._turn_k():.2f})")
-                if f is None or turned or not self._no_turn((pos.real, pos.imag)) or abs(math.degrees(cmath.phase(fm / f))) <= 35:
+                odd = f is not None and not turned and self._no_turn((pos.real, pos.imag)) and abs(math.degrees(cmath.phase(fm / f))) > 35
+                odd_n = odd_n + 1 if odd else 0
+                if not odd or odd_n >= 2 or abs(mv) >= 0.7 * speed * ms:      # crystal23: เพี้ยน 2 ก้าวติด/เดินได้เต็มก้าว = ทิศเดิมผิดเอง
+                    odd_n = 0
                     f = fm                                       # ไม่ได้หมุนกล้อง แต่ทิศเพี้ยนมาก = ไถลตามกำแพง ไม่ใช่จอหัน
                 speed = min(0.006, max(0.0012, abs(mv) / ms))
                 known_speed = True
