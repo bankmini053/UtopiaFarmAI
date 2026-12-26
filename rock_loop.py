@@ -2251,6 +2251,7 @@ def vote_coords(reads):
 
 
 TRUST_FAST, _FAST_OK = False, [False]
+DIAG_JUMP = 200                # jump1: หลังเดินเฉียง ระยะเพิ่มเกินนี้ (พิกเซลที่จอ 720) = เล็งผิดก้อน หาใหม่
 
 
 def read_coords_once(fr):
@@ -5126,6 +5127,11 @@ class RockLoop:
                 ui("📍 ก้อนเดิมหายตอนชิดตัว → ถือว่าถึงแล้ว ลองกดตี")
                 save_event("arrived", fr)
                 return self._arrived(fr)
+            if diag_prev is not None and dist > diag_prev + DIAG_JUMP * fr.sy:
+                # jump1: เดินเฉียงเข้าหาแล้วระยะกลับไกลขึ้นมาก = ก้อนเดิมหาย ระบบไปเล็งก้อนอื่นที่ไกล (27 ธ.ค. 06:38, 06:55 เดินยาวตามจนเข้าเขตเมือง เสีย 3 นาที)
+                log(f"[เดิน] ระยะกระโดด {diag_prev:.0f}->{dist:.0f} หลังเดินเฉียง = คนละก้อน เลิกตาม")
+                ui("🔁 ก้อนที่เล็งหายไป ไม่ตามก้อนไกล → หาใหม่รอบตัว")
+                return None
             if switch_n < 3 and dist > 150 * fr.sy:                # เดินไปหาก้อนไกล แต่มีก้อนอื่นใกล้ตัวกว่าชัดเจน (เดินผ่านข้างๆ) -> เปลี่ยนมาตีก้อนนั้น
                 cl = [r for r in rocks if r is not tgt and math.hypot(r["base"][0] - tgt["base"][0], r["base"][1] - tgt["base"][1]) > 60 * fr.sx
                       and math.hypot(r["base"][0] - feet[0], r["base"][1] - feet[1]) < min(0.6 * dist, 230 * fr.sy)
