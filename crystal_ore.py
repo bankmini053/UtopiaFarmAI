@@ -126,6 +126,8 @@ def find_monsters(fr):
         if a < M_AREA or w > 3.0 * h or h > 2.6 * w or a < 0.35 * w * h or a > 0.88 * w * h or y + h > 0.80 * m.shape[0]:      # เต็มกรอบพอดี = หน้าต่างเก็บของ/ปุ่ม ไม่ใช่มอน
            
             continue
+        if y <= 3 and (y + h) / HALF < 0.17 * fr.h and s["b75"] < 142:
+            continue                                             # ท้องฟ้ากลางคืนสีเข้มริมบน (26 ธ.ค. 18:17 ถอยหนีท้องฟ้า)
         if x / HALF > 360 * fr.sx and (x + w) / HALF < 860 * fr.sx and y / HALF > 270 * fr.sy and w / HALF > 330 * fr.sx:
             continue                                             # หน้าต่างเก็บของ (Pick All) กลางจอ
         base = (int((x + w / 2.0) / HALF), int((y + h) / HALF))
@@ -331,7 +333,9 @@ class CrystalOre(I.IronOre):
         try:
             for k in range(RUN_TRIES):
                 near = self._threats(fr)
-                if quiet >= 1 and k >= RUN_MIN and not near:
+                if why and k >= 1:                               # ถอยก่อนโดนตี: พ้น 8 ช่องก็พอ ไม่ต้องวิ่งไกล
+                    near = [m for m in near if math.hypot(*m["g"]) < 8 * MS_UNIT]
+                if quiet >= 1 and k >= (1 if why else RUN_MIN) and not near:
                     break
                 if head is None or self._ahead(head, near):      # เลือกทิศครั้งเดียว เปลี่ยนเฉพาะเมื่อมีมอนขวางทางหนี
                     head = self._escape_dir(near, head)
@@ -439,7 +443,8 @@ class CrystalOre(I.IronOre):
             c = self._read_pos_free()
             R.log(f"[วาร์ป] {p0} -> {c}")
             known = getattr(self, "home_pt", None)
-            if c and ((p0 and math.hypot(c[0] - p0[0], c[1] - p0[1]) > 8) or (known and math.hypot(c[0] - known[0], c[1] - known[1]) < 12)):
+            if c and ((p0 and math.hypot(c[0] - p0[0], c[1] - p0[1]) > 8) or (known and math.hypot(c[0] - known[0], c[1] - known[1]) < 12)
+                      or (k >= 1 and not known)):                # กดแล้วอยู่ที่เดิม 2 ครั้ง ไม่โดนตี = ยืนอยู่บ้านอยู่แล้ว
                 self._set_home(c)
                 self._safe_place = True                          # อยู่บ้าน: ผนัง/ตู้สีเข้มไม่ใช่มอน
                 return True
