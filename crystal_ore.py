@@ -59,7 +59,8 @@ def split_scene(fr):
     for b in HUD + [R.CHAR_EXCLUDE]:
         x1, y1, x2, y2 = [int(v * HALF) for v in fr.box(b)]
         ok[max(0, y1):max(0, y2), max(0, x1):max(0, x2)] = False
-    v = {"d": lab - bg, "lab": lab, "ok": ok, "bgb": bg[..., 2]}
+    b75 = float(np.percentile(lab[..., 2][ok], 75))              # สีทรายของทั้งภาพ (ใกล้ขอบฟ้าพื้นรอบๆ ปนท้องฟ้า เทียบเฉพาะที่ไม่ได้)
+    v = {"b75": b75, "d": lab - bg, "lab": lab, "ok": ok, "bgb": bg[..., 2]}
     _CACHE.update(key=fr.img, v=v)
     return v
 
@@ -90,7 +91,10 @@ def _split_touching(m):
 
 
 def _blue(s):
-    return (s["d"][..., 2] < C_DB) & (s["lab"][..., 2] < C_B) & (s["lab"][..., 0] >= C_L)
+    b = s["lab"][..., 2]
+    near = s["d"][..., 2] < C_DB
+    far = (b < s["b75"] + C_DB) & (s["d"][..., 0] < -8)          # ใกล้ขอบฟ้า: ฟ้ากว่าทราย และมืดกว่าท้องฟ้า
+    return (near | far) & (b < C_B) & (s["lab"][..., 0] >= C_L)
 
 
 def crystal_mask(img, names=None, profiles=None, adapt=True):
@@ -109,7 +113,7 @@ def find_monsters(fr):
     """-> [{'bbox','base','g'}] มอนตัวใหญ่ในภาพ (g = ตำแหน่งบนพื้น หน่วย ms เดิน)"""
     s = split_scene(fr)
     d, lab = s["d"], s["lab"]
-    m = ((d[..., 0] < M_DL) & (d[..., 2] < M_DB) & (lab[..., 2] < M_B + 0.3 * np.maximum(0, s["bgb"] - 135)) & (lab[..., 0] < M_L) & ~_blue(s) & s["ok"]).astype(np.uint8)
+    m = ((d[..., 0] < M_DL) & (lab[..., 2] < min(s["b75"] + M_DB, M_B + 0.3 * max(0.0, s["b75"] - 135))) & (lab[..., 0] < M_L) & ~_blue(s) & s["ok"]).astype(np.uint8)
     x1, y1, x2, y2 = [int(v * HALF) for v in fr.box((0, 325, 402, 412))]        # แถบชื่อเป้าฝั่งซ้าย
     m[y1:y2, max(0, x1):x2] = 0
     m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
@@ -193,7 +197,7 @@ def find_crystals(fr, names=None, profiles=None, safe=True):
         base = (X + W // 2, Y + H)
         if base[1] < 0.10 * fr.h or base[1] > 0.87 * fr.h:
             continue
-        if W < 75 * fr.sx and H < 75 * fr.sy and 480 * fr.sx < base[0] < 735 * fr.sx and 300 * fr.sy < base[1] < 590 * fr.sy:
+        if W < 75 * fr.sx and H < 75 * fr.sy and 480 * fr.sx < base[0] < 705 * fr.sx and 385 * fr.sy < base[1] < 590 * fr.sy:
             R.GATE_LAST["ติดตัวละคร"] = R.GATE_LAST.get("ติดตัวละคร", 0) + 1      # ผม/ขวานเรืองแสง
             continue
         if not _on_sand(s, x, y, w, h, sand):
@@ -237,7 +241,7 @@ def install():
     R.TRASH_STONE = True                            # แร่นี้ให้หินด้วย: เต็มแล้วลบหิน ขุดต่อ (ผู้ใช้สั่ง 26 ธ.ค. 17:13)
     R.HOME_DEPOSIT = True                           # เต็มด้วยแร่จริง: วาร์ปกลับบ้าน ฝากกล่อง แล้วเดินกลับไปขุด
     R.DEPOSIT_ORES = tuple(R.DEPOSIT_ORES) + ("ore_bluecrystal",)
-    R.PET_ALWAYS = False                            # สัตว์เลี้ยงเดินไปยั่วมอนได้ -> เรียกเฉพาะตอนหนีไม่พ้น
+    R.PET_ALWAYS = True                             # ผู้ใช้เรียกออกมาเองก่อนสั่งรัน 18:06 -> เรียกไว้ข้างตัวตลอดเหมือนบอทเหล็ก
     R.CHAR_EXCLUDE = (508, 262, 654, 575)           # ผม/มงกุฎสีฟ้าอยู่เหนือกรอบเดิม ถูกอ่านเป็นแร่แล้วเดินตรงไปชนมอน (26 ธ.ค. 17:18)
     R.find_rocks = find_crystals
     R.rock_mask = crystal_mask
