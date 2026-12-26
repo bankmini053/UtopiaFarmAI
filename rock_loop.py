@@ -1299,6 +1299,8 @@ def _white_line_bar(fr, strip, x1, y1, out):
     S, V, H = hsv[..., 1], hsv[..., 2], hsv[..., 0]
     white = (S < 60) & (V > 200)
     red = (((H <= 9) | (H >= 171)) & (S > 110) & (V > 130))
+    if HP_FROM_LEFT:                                     # crystal20: พื้นทรายแดงตอนเย็นหลังแถบว่าง (hue 4-9 มืด) ไม่ใช่เลือด / เลือดจริงชมพู hue 168-2 หรือสว่างกว่า
+        red = (((H >= 168) | (H <= 2)) & (S > 100) & (V > 130)) | ((H <= 9) & (S > 110) & (V >= 170))
     rows = [(_runs_longest(white[y]), y) for y in range(white.shape[0])]
     lo, hi = 230 * fr.sx, 380 * fr.sx
     good = [(r, y) for r, y in rows if lo <= r[0] <= hi]
