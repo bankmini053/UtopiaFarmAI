@@ -126,6 +126,8 @@ def find_monsters(fr):
         if a < M_AREA or w > 3.0 * h or h > 2.6 * w or a < 0.35 * w * h or a > 0.88 * w * h or y + h > 0.80 * m.shape[0]:      # เต็มกรอบพอดี = หน้าต่างเก็บของ/ปุ่ม ไม่ใช่มอน
            
             continue
+        if x / HALF > 360 * fr.sx and (x + w) / HALF < 860 * fr.sx and y / HALF > 270 * fr.sy and w / HALF > 330 * fr.sx:
+            continue                                             # หน้าต่างเก็บของ (Pick All) กลางจอ
         base = (int((x + w / 2.0) / HALF), int((y + h) / HALF))
         g, W = _ground(fr, *base), max(w, 0.95 * h) / HALF / fr.h * 720.0
         n, by_size = math.hypot(*g), max(0.5, MON_K / W - MON_CAM) * MS_UNIT
