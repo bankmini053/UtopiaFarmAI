@@ -585,6 +585,14 @@ class CrystalOre(I.IronOre):
     def _hot_near(self, q):
         return any(h[2] > _t() and math.hypot(q[0] - h[0], q[1] - h[1]) < HOT_R for h in self._hot)
 
+    def _walk_abort(self):
+        """มืดระหว่างเดินไกล: วาร์ปกลับบ้านทันที (26 ธ.ค. 21:47 เดินวนกลางทุ่งจนตี 2 โดนรุมล้ม)"""
+        c = R.POS_TRUST[0]
+        if not self._is_night() or getattr(self, "_safe_place", False) or (c and self._no_turn(c)):
+            return False
+        self._wait_night()
+        return True
+
     def _wait_night(self):
         R.ui(f"🌙 {R.fmt_min(self.clock.now_minutes())} ใกล้เวลามอนกลางคืน → กลับบ้าน รอถึง {R.fmt_min(NIGHT[1])}")
         armed, self._area_armed = getattr(self, "_area_armed", False), False
