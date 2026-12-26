@@ -179,7 +179,7 @@ def big_monster(fr):
 def huge_monster(fr):
     """มอนชิดตัวจนใหญ่คับจอ กลางวัน (26 ธ.ค. 18:57 โกเลมถูกหั่นเป็นชิ้นเล็กๆ เลยไม่รู้ตัว เลือดเหลือ 41%)"""
     c = R.POS_TRUST[0]
-    if c and math.hypot(c[0] - HOME_PT[0], c[1] - HOME_PT[1]) < 18:      # ผนัง/บันไดบ้านสีเดียวกัน
+    if c and (math.hypot(c[0] - HOME_PT[0], c[1] - HOME_PT[1]) < 18 or (c[0] > 11436 and c[1] > 9311)):      # ผนัง/บันไดบ้านสีเดียวกัน
         return None
     s = split_scene(fr)
     lab = s["lab"]
@@ -324,6 +324,8 @@ def install():
 
 SPOTS = [(11403, 9274), (11397, 9274), (11407, 9292), (11424, 9304), (11414, 9299)]      # จุดที่เห็นคริสตัลหลายก้อนตอนไม่มีมอนใกล้ (26 ธ.ค.)
 SPOT_REST = 300.0
+EAST_X = 11452                                   # เลยนี้ไปทางตะวันออก = ผาหิน/กองหินดำ ไม่มีคริสตัล
+HOT_BACK = 180.0                                 # ถอยก่อนโดนตี: โกเลมเดินไปมา พักแค่ 3 นาที (26 ธ.ค. 21:38 พักทุกจุด 10 นาที จนไม่มีที่ไป)
 
 
 class CrystalOre(I.IronOre):
@@ -367,7 +369,7 @@ class CrystalOre(I.IronOre):
         hp = R.player_hp(fr)
         prev, self._php = getattr(self, "_php", None), hp
         c = R.POS_TRUST[0]
-        at_home = bool(c) and (math.hypot(c[0] - HOME_PT[0], c[1] - HOME_PT[1]) < 16 or c[1] > HOME_PT[1] + 2)      # หลังบ้านไม่มีโกเลม มีแต่ผนังสีเข้ม / ผนัง/ของในบ้านสีเหมือนมอน: แถวบ้านถอยเฉพาะตอนโดนตีจริง
+        at_home = bool(c) and (math.hypot(c[0] - HOME_PT[0], c[1] - HOME_PT[1]) < 16 or c[1] > HOME_PT[1] + 2 or (c[0] > 11436 and c[1] > 9311))      # หลังบ้านไม่มีโกเลม มีแต่ผนังสีเข้ม / ผนัง/ของในบ้านสีเหมือนมอน: แถวบ้านถอยเฉพาะตอนโดนตีจริง
         if not at_home and not getattr(self, "_safe_place", False) and time.time() - getattr(self, "_near_t", 0.0) > 0.8:
             self._near_t = time.time()
             m = huge_monster(fr)
@@ -438,12 +440,12 @@ class CrystalOre(I.IronOre):
                 R.ui("👹 หนีไม่พ้น → เรียกสัตว์เลี้ยงแล้วสู้")
                 self._fight_back()
             else:
-                R.ui(f"🏃 พ้นแล้ว (เลือด {last:.0%}) → ไม่กลับจุดนั้น 10 นาที")
+                R.ui(f"🏃 พ้นแล้ว (เลือด {last:.0%}) → พักจุดนั้นไว้ก่อน")
         finally:
             self._fighting = False
         self._php = None
         if pos:
-            self._hot.append((pos[0], pos[1], _t() + HOT_SEC))
+            self._hot.append((pos[0], pos[1], _t() + (HOT_BACK if why else HOT_SEC)))
         self.black = []
         if getattr(self, "_area_armed", False):
             raise R.AreaOut("หนีมอน")
@@ -564,6 +566,8 @@ class CrystalOre(I.IronOre):
     def explore(self):
         """มองรอบตัวแล้วไม่เจอแร่: ไปจุดที่เคยเห็นคริสตัลเยอะและไม่มีมอนก่อน ไม่งั้นเดินสุ่มแบบเดิม"""
         pos, t = R.POS_TRUST[0], _t()
+        if pos and pos[0] > EAST_X and pos[1] <= HOME_PT[1] and not getattr(self, "_start_home", False):
+            return self._via_home("อยู่ฝั่งผาหิน")                # ผาขวางทางกลับ ปีนไปปีนมา 5 นาที (26 ธ.ค. 21:39)
         if pos and not getattr(self, "_start_home", False):
             seen = self._spot_t = getattr(self, "_spot_t", {})
             for q in SPOTS:                                       # ยืนอยู่ตรงนี้แล้วไม่เจอ = พักจุดนี้ รอแร่เกิดใหม่
@@ -653,14 +657,19 @@ class CrystalOre(I.IronOre):
         if self._is_night():
             return self._wait_night()
         c = R.POS_TRUST[0]
-        if c and c[1] > HOME_PT[1] + 2 and self._warp_home("อยู่หลังบ้าน"):
-            armed, self._area_armed = getattr(self, "_area_armed", False), False
-            try:
-                return self._walk_to_field()
-            finally:
-                self._area_armed = armed
-                self._last_prog_t = time.time()
+        if c and (c[1] > HOME_PT[1] + 2 or c[0] > EAST_X):
+            return self._via_home("อยู่หลังบ้าน" if c[1] > HOME_PT[1] + 2 else "อยู่ฝั่งผาหิน")
         return self._return_walk(why, count)
+
+    def _via_home(self, why):
+        if not self._warp_home(why):
+            return None
+        armed, self._area_armed = getattr(self, "_area_armed", False), False
+        try:
+            return self._walk_to_field()
+        finally:
+            self._area_armed = armed
+            self._last_prog_t = time.time()
 
     def _return_walk(self, why, count=True):
         if why.startswith("หนีมอน"):                              # เพิ่งหนีมา อย่าเดินกลับเข้าไปหามอน
