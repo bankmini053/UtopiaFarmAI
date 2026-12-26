@@ -286,6 +286,10 @@ def install():
     R.RockLoop = CrystalOre
 
 
+SPOTS = [(11403, 9274), (11397, 9274), (11407, 9292), (11424, 9304), (11414, 9299)]      # จุดที่เห็นคริสตัลหลายก้อนตอนไม่มีมอนใกล้ (26 ธ.ค.)
+SPOT_REST = 300.0
+
+
 class CrystalOre(I.IronOre):
     def __init__(self, *a, **kw):
         super().__init__(*a, **kw)
@@ -505,6 +509,26 @@ class CrystalOre(I.IronOre):
                 if self.fast_walk(self.search_pt, 8, WALK_STEPS):
                     return
             raise R.Stop("กลับบ้านแล้ว แต่เดินไปจุดขุดไม่ถึง")
+
+    def explore(self):
+        """มองรอบตัวแล้วไม่เจอแร่: ไปจุดที่เคยเห็นคริสตัลเยอะและไม่มีมอนก่อน ไม่งั้นเดินสุ่มแบบเดิม"""
+        pos, t = R.POS_TRUST[0], _t()
+        if pos and not getattr(self, "_start_home", False):
+            seen = self._spot_t = getattr(self, "_spot_t", {})
+            for q in SPOTS:                                       # ยืนอยู่ตรงนี้แล้วไม่เจอ = พักจุดนี้ รอแร่เกิดใหม่
+                if math.hypot(q[0] - pos[0], q[1] - pos[1]) <= 7:
+                    seen[q] = t
+            free = [q for q in SPOTS if t - seen.get(q, 0) > SPOT_REST and not self._hot_near(q)]
+            if free:
+                q = min(free, key=lambda q: math.hypot(q[0] - pos[0], q[1] - pos[1]))
+                seen[q] = t
+                R.ui(f"💎 ไปจุดที่คริสตัลเยอะ {q[0]},{q[1]}")
+                if self.fast_walk(q, 6, WALK_STEPS):
+                    return
+        super().explore()
+
+    def _hot_near(self, q):
+        return any(h[2] > _t() and math.hypot(q[0] - h[0], q[1] - h[1]) < HOT_R for h in self._hot)
 
     def _wait_night(self):
         R.ui(f"🌙 {R.fmt_min(self.clock.now_minutes())} ใกล้เวลามอนกลางคืน → กลับบ้าน รอถึง {R.fmt_min(NIGHT[1])}")
