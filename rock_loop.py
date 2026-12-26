@@ -4468,6 +4468,10 @@ class RockLoop:
             self.dev.joystick(dx, dy, ms)
             self.frame(guard=False, fast=True)
 
+    def _no_turn(self, pos):
+        """crystal22: แถวบ้าน เดินด้วยจอยอย่างเดียว ไม่หมุนกล้อง (ชนกำแพงแล้วทิศที่คำนวณเพี้ยน หมุนกลับไปกลับมาจนหลงในบ้าน)"""
+        return False
+
     def fast_walk(self, target, tol=7, max_steps=6, first_ms=2200):
         """เดินไปพิกัด (อ่านพิกัด 1 ครั้งต่อก้าว)  -> True ถึงแล้ว | False ไม่ถึง
         1) รอเลขพิกัดนิ่งแล้วอ่าน  2) ยังไม่รู้ทิศจอ: เดินหน้าสั้นๆ ดูว่าเลขเปลี่ยนไปทางไหน  3) หันจอไปทางเป้า
@@ -4509,7 +4513,8 @@ class RockLoop:
             if f is None:
                 cmd, ms = complex(1, 0), first_ms                    # เดินหน้าสั้นๆ เพื่อรู้ทิศจอ
             else:
-                f, turned = self._face(d, f)
+                if not self._no_turn((pos.real, pos.imag)):
+                    f, turned = self._face(d, f)
                 cmd = d / f                                      # เศษมุมที่เหลือ (หรือกล้องหมุนไม่ได้) ชดเชยด้วยจอย
                 cmd /= abs(cmd)
                 ms = int(min(4000, max(500, 0.9 * abs(d) / speed)))
@@ -4557,7 +4562,8 @@ class RockLoop:
                     if abs(err) <= 60 and real * turned > 0:
                         self._turn_k(self._turn_k() * (0.5 + 0.5 * max(0.6, min(1.7, turned / real))))
                     log(f"[เดินเร็ว] สั่งหัน {turned:+.0f}° ได้จริง ~{real:+.0f}° (ตัวคูณ {self._turn_k():.2f})")
-                f = fm
+                if f is None or turned or not self._no_turn((pos.real, pos.imag)) or abs(math.degrees(cmath.phase(fm / f))) <= 35:
+                    f = fm                                       # ไม่ได้หมุนกล้อง แต่ทิศเพี้ยนมาก = ไถลตามกำแพง ไม่ใช่จอหัน
                 speed = min(0.006, max(0.0012, abs(mv) / ms))
                 known_speed = True
         return pos is not None and abs(tgt - pos) <= tol * 1.5
