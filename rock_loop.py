@@ -1732,7 +1732,15 @@ def bar_fill(fr, name):
 
 
 PET_BTN = (35, 343)            # pet1: ปุ่มสัตว์เลี้ยงซ้ายจอ (รูปอุ้งเท้า) ใช้อยู่ = มีวงแหวนสีฟ้า
+PET_ALWAYS = True              # pet4: เรียกไว้ตลอด เก็บเฉพาะตอนเกะกะ/กลับบ้าน (ผู้ใช้สั่ง 26 ธ.ค. 14:44) | False = เรียกเฉพาะตอนโดนมอนตี
+PET_REST_SEC = 600.0           # pet4: เกะกะแล้วเก็บพักเท่านี้ ค่อยเรียกใหม่ (เกะกะครบ 3 หน -> กลับไปเรียกเฉพาะตอนสู้)
 PET_KEEP_SEC = 30.0            # สู้จบแล้วปล่อยสัตว์เลี้ยงตีต่ออีกเท่านี้ แล้วเก็บ (กันเกะกะตอนขุด)
+
+
+def pet_name(name):
+    """ชื่อเป้าที่อ่านได้ = สัตว์เลี้ยงของเรา (Bomb squirrel)"""
+    ws = (name or "").replace("|", " ").replace("_", " ").lower().split()
+    return any(len(w) >= 6 and difflib.SequenceMatcher(None, "squirrel", w).ratio() >= 0.72 for w in ws)
 
 
 def pet_state(fr):
@@ -3338,22 +3346,22 @@ class RockLoop:
             last = cur
         raise Stop("หนีมอนสเตอร์ไม่สำเร็จในเวลาที่กำหนด")
 
-    def _pet(self, want):
+    def _pet(self, want, why=None, tries=2):
         """pet1: เรียก/เก็บสัตว์เลี้ยง กดเฉพาะตอนเห็นปุ่มชัด"""
         try:
             fr = self.dev.grab()
             st = pet_state(fr) if fr is not None else None
             if want and st == "ready":
-                ui("🐿 เรียกสัตว์เลี้ยงช่วยตีมอน")
+                ui(f"🐿 {why or 'เรียกสัตว์เลี้ยงช่วยตีมอน'}")
             elif not want and st == "on":
-                ui("🐿 สู้จบแล้ว เก็บสัตว์เลี้ยง")
+                ui(f"🐿 {why or 'สู้จบแล้ว เก็บสัตว์เลี้ยง'}")
             else:
                 if want:
                     log(f"[สัตว์เลี้ยง] สถานะ {st} ไม่กด")
                 return
             x, y = int(PET_BTN[0] * fr.sx), int(PET_BTN[1] * fr.sy)
             save_event("pet_call" if want else "pet_off", fr)
-            for k in range(2):                                   # pet2: กดแล้วดูว่าขึ้นวงฟ้าจริงไหม (26 ธ.ค. 08:26 แตะสั้นๆ แล้วฟันดาบทันที สัตว์เลี้ยงไม่ออก)
+            for k in range(tries):                               # pet2: กดแล้วดูว่าขึ้นวงฟ้าจริงไหม (26 ธ.ค. 08:26 แตะสั้นๆ แล้วฟันดาบทันที สัตว์เลี้ยงไม่ออก)
                 if k == 0:
                     self.dev.hold(x, y, 150)
                 else:
@@ -3386,13 +3394,49 @@ class RockLoop:
         self._pet_until = time.time() + 12.0
         self._pet(True)
 
+    def _pet_keep(self, fr, now):
+        """pet4: ไม่ได้สู้ก็เรียกไว้ข้างตัวตลอด หายไปก็เรียกใหม่ (ไม่ถี่กว่า 60 วิ ไม่ขยับตัวถ้าเรียกไม่ออก)"""
+        if now < getattr(self, "_pet_rest", 0.0) or now < getattr(self, "_pet_next", 0.0) or self.stats.get("เก็บ", 0) < 1:
+            return
+        if pet_state(fr) == "ready" and sword_present(fr)[0]:
+            self._pet_next = now + 60.0
+            self._pet(True, "เรียกสัตว์เลี้ยงไว้ข้างตัว", tries=1)
+
+    def _pet_trouble(self, why, sure=False):
+        """pet4: มีอาการเกะกะตอนสัตว์เลี้ยงออกอยู่ (sure = เห็นชัด, ไม่งั้นต้อง 2 ครั้งใน 3 นาที) -> เก็บพัก PET_REST_SEC"""
+        if not self._pet_always() or getattr(self, "_fighting", False):
+            return
+        try:
+            fr = self.dev.grab()
+            if fr is None or pet_state(fr) != "on" or not sword_present(fr)[0]:
+                return
+            now = time.time()
+            self._pet_bad = [t for t in getattr(self, "_pet_bad", []) if now - t < 180] + [now]
+            log(f"[สัตว์เลี้ยง] อาจเกะกะ: {why} ({len(self._pet_bad)})")
+            if not sure and len(self._pet_bad) < 2:
+                return
+            save_event("pet_trouble", fr)
+            self._pet_bad = []
+            self._pet_n = getattr(self, "_pet_n", 0) + 1
+            self._pet_rest = now + PET_REST_SEC
+            self._pet(False, f"สัตว์เลี้ยงเกะกะ ({why}) → เก็บพัก {PET_REST_SEC / 60:.0f} นาที (หนที่ {self._pet_n})")
+        except Stop:
+            raise
+        except Exception as e:
+            log(f"[สัตว์เลี้ยง] พลาด {e!r}")
+
+    def _pet_always(self):
+        return PET_ALWAYS and getattr(self, "_pet_n", 0) < 3
+
     def _pet_tidy(self, fr):
         """ไม่ได้สู้แล้วเกิน PET_KEEP_SEC และวงแหวนฟ้ายังอยู่ -> เก็บ (เช็กทุก 5 วิ)"""
         now = time.time()
         if getattr(self, "_fighting", False) or now < getattr(self, "_pet_until", 0.0) or now < getattr(self, "_pet_chk", 0.0):
             return
         self._pet_chk = now + 5.0
-        if len(getattr(self, "stats", {})) and self.stats.get("เก็บ", 0) >= 1:
+        if self._pet_always() and now >= getattr(self, "_pet_rest", 0.0):
+            return self._pet_keep(fr, now)
+        if not self._pet_always() and len(getattr(self, "stats", {})) and self.stats.get("เก็บ", 0) >= 1:
             self._pet_try()
         if pet_state(fr) == "on" and sword_present(fr)[0]:
             self._pet(False)
@@ -3785,6 +3829,9 @@ class RockLoop:
             fr = self.frame(guard=False, fast=True)
             log(f"[กระเป๋า] วัดวงแหวน: เส้นสีอุ่น {BAG_LAST.get('warm', 0):.0%} รางมืด {BAG_LAST.get('track', 0):.0%} เขียว {BAG_LAST.get('cool', 0):.0%} วงเหลือง {BAG_LAST.get('yellow', 0):.0%} ({BAG_LAST.get('n', 0)} มุม)")
             save_event("bagfull", fr)
+            if PET_ALWAYS:                                         # pet4: กันปุ่มมือไปโดนสัตว์เลี้ยงแทนกล่อง ออกจากบ้านแล้วเรียกใหม่เอง
+                self._pet_rest = max(getattr(self, "_pet_rest", 0.0), time.time() + 100.0)
+                self._pet(False, "กลับบ้าน เก็บสัตว์เลี้ยงก่อน")
             self._pitch_t = 0.0                                    # fast1: กลับจากบ้านแล้วตั้งมุมกล้องใหม่
             self.dev.tap(*fr.A("warp_slot"))
             nap(14.0)                                              # รอร่ายวาร์ป
@@ -4898,6 +4945,9 @@ class RockLoop:
                     ui(f"⚔️ ตี: {short.title()} เลือด {bar['hp'] * 100:.0f}%")
                     log(f"[ตี] ชื่อที่อ่านได้ '{name}' -> {v}")
                     self._last_name = name
+                    if v != "ore" and pet_name(name):
+                        self._pet_trouble("ดาบล็อกสัตว์เลี้ยง", sure=True)
+                        return "miss"
                     return v
                 log(f"[ตี] แถบติดแต่ชื่ออ่านไม่ได้และเลือด 0% -> ถือว่ายังไม่โดน ({t + 1}/{ENGAGE_TRIES})")
             log(f"[ตี] ยังไม่โดนเป้า ({t + 1}/{ENGAGE_TRIES}) -> ขยับเข้าใกล้อีกนิด")
@@ -4957,6 +5007,7 @@ class RockLoop:
                 d.joystick(0, -1, 350)                       # หินชิด/บังตัว: ดันไปข้างหน้าอีกนิดแล้วตีใหม่
             nap(0.2)
         ui("⚠️ ตีไม่โดนเป้า")
+        self._pet_trouble("ตีไม่โดนแร่")
         return "miss"
 
     def reread_name_tilted(self, name, v):
@@ -5204,6 +5255,7 @@ class RockLoop:
                 break
         if not got:
             ui("⚠️ กดรัวแล้วไม่เจอ Pick All (เซฟภาพ debug/nopick.png)")
+            self._pet_trouble("กดมือแล้วไม่เจอ Pick All")
             try:
                 os.makedirs(DEBUG_DIR, exist_ok=True)
                 cv2.imwrite(os.path.join(DEBUG_DIR, "nopick.png"), self.fr.img)
