@@ -2993,8 +2993,8 @@ LONG_WALK = True
 # long2: ภาพ -> พื้นจริง (หน่วย = ms ที่ต้องเดิน) หาค่าจากก้าวเดินจริง 279 ก้าว 26 ธ.ค.: เส้นขอบฟ้าอยู่เหนือเท้า 479px
 # ของที่อยู่สูงในภาพไกลกว่าที่เห็นมาก ของข้างตัวใกล้กว่า -> ทิศจอยต้องใช้ทิศบนพื้น ไม่ใช่ทิศบนภาพ (long1 ใช้ทิศบนภาพ ลากยาวแล้วเลยไปข้างๆ)
 GND_H, GND_A, GND_B = 479.0, 3300.0, 3.75
-LONG_MIN = 2500                # ระยะจริงเกินนี้ (ms) = ไกล ลากยาว, ใกล้กว่านี้เดินแบบเดิม
-LONG_FRAC, LONG_MAX = 0.6, 4000      # ลากทีละ 60% ของระยะที่เหลือ กันเลยแร่
+LONG_STOP = 2500               # long3: ลากให้หยุดก่อนถึงแร่ระยะนี้ (ms, ~210px ในภาพ) แล้วเดินแบบเดิมต่อ (long2 ลากใกล้เกิน แร่หายหลังตัวละคร จำก้อนเดิมไม่ได้ 5 ใน 9 ครั้ง)
+LONG_FRAC, LONG_MAX = 0.85, 4000
 LONG_TOWN = (6353, 2.8)        # (ขอบเมือง x, หน่วยพิกัดต่อวินาที): ลากไม่เกินที่จะไปถึงขอบเมือง
 
 
@@ -4959,9 +4959,9 @@ class RockLoop:
         k = fr.sy
         gx, gz = to_ground((base[0] - feet[0]) / k, (base[1] - feet[1]) / k)
         g = math.hypot(gx, gz)
-        if g < LONG_MIN or gz <= 0:
+        if g <= LONG_STOP or gz <= 0:
             return None
-        ms = min(LONG_MAX, LONG_FRAC * g)
+        ms = min(LONG_MAX, LONG_FRAC * (g - LONG_STOP))
         if POS_TRUST[0]:
             left = (POS_TRUST[0][0] - LONG_TOWN[0]) / LONG_TOWN[1] - (MOVE_ACC[0] - POS_TRUST[2])
             ms = min(ms, 1000.0 * left)
