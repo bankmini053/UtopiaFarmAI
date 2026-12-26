@@ -262,6 +262,12 @@ def crystal_verdict(text, period=None, strict=None):
 
 
 # ---------------------------------------------------------------- เสียบแทนของกลาง (มีผลเฉพาะตอนรันไฟล์นี้)
+def pickaxe_state(fr):
+    """ทรายไม่มีสีเขียว: เห็นแถบเขียวยาวพอ = ขวานยังดี (เช้า/เย็นพื้นแดงทำให้อ่านเป็นขวานพัง 26 ธ.ค. 18:08)"""
+    st = R._pick_state0(fr)
+    return "ok" if st == "broken" and R._PICK_DBG[0][0] >= 40 else st
+
+
 def install():
     I.ORE = ORE
     for k, f in (("MEM_FILE", "spots.json"), ("STATS_FILE", "stats.json"), ("COMPARE_FILE", "runs.csv")):
@@ -276,6 +282,9 @@ def install():
     R.DEPOSIT_ORES = tuple(R.DEPOSIT_ORES) + ("ore_bluecrystal",)
     R.PET_ALWAYS = True                             # ผู้ใช้เรียกออกมาเองก่อนสั่งรัน 18:06 -> เรียกไว้ข้างตัวตลอดเหมือนบอทเหล็ก
     R.CHAR_EXCLUDE = (508, 262, 654, 575)           # ผม/มงกุฎสีฟ้าอยู่เหนือกรอบเดิม ถูกอ่านเป็นแร่แล้วเดินตรงไปชนมอน (26 ธ.ค. 17:18)
+    if not hasattr(R, "_pick_state0"):
+        R._pick_state0 = R.pickaxe_state
+    R.pickaxe_state = pickaxe_state
     R.HP_FROM_LEFT = True                          # ลูกศรแดงซ้ายของแร่ทับปลายแถบเลือด อ่านเป็นเหลือ 80-95% ทั้งที่แร่แตกแล้ว
     R.RED_LO = ((0, 110, 130), (3, 255, 255))       # หลอดเลือดแร่จริง hue 172-176 / ทรายหลังแถบโปร่ง 13-17 บางจุดหลุดมาถึง 9 (แร่แตกแล้วยังอ่านได้ 80% ตีลมนาทีเต็ม แล้วไม่เก็บของ)
     R.find_rocks = find_crystals
