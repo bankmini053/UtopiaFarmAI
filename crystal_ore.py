@@ -29,9 +29,11 @@ M_DL, M_DB, M_B, M_L = -16, -9, 124, 100    # มอน: มืดกว่า�
 M_AREA = 120
 SAFE_MS = 2600.0           # แร่ต้องห่างมอนอย่างน้อยเท่านี้ (หน่วย = ms ที่เดิน, 1000 = ~2.8 ช่องพิกัด) ยืนห่าง ~1450 ทั้งวันมอนไม่ตี
 PATH_MS = 2000.0           # ทางเดินไปหาแร่ต้องห่างมอนอย่างน้อยเท่านี้
-RUN_MS = 2200              # หนีครั้งละกี่ ms
+RUN_MS = 3800              # หนีครั้งละกี่ ms (ยาวและทางเดียว: 26 ธ.ค. 17:24 หนีสั้นๆ เปลี่ยนทิศทุกครั้ง วนอยู่ที่เดิม เลือด 87%->21%)
 RUN_CLEAR = 4500.0         # หนีจนห่างมอนเท่านี้
 RUN_TRIES = 6
+RUN_MIN = 2                # หนีอย่างน้อยกี่ช่วง (~21 ช่องพิกัด)
+NIGHT = (23 * 60 + 10, 6 * 60 + 15)      # มอนกลางคืนเกิด 00:00-06:00 (ผู้ใช้บอก) เผื่อเวลาตีแร่ที่ค้างและเดินกลับ (1 นาทีจริง = 80 นาทีเกม)
 HOT_SEC, HOT_R = 600.0, 12.0       # จุดที่โดนตี: ไม่กลับไปกี่วินาที / รัศมีกี่ช่อง
 
 # โซนปุ่ม/ข้อมูลบนจอ (อ้างอิง 1210x720) วัดจากภาพจริงที่จุดนี้: โซนของแร่เหล็กกว้างเกิน บังมอนกับแร่มุมซ้ายบน
@@ -295,34 +297,31 @@ class CrystalOre(I.IronOre):
         R.save_event("hit", fr)
         self._fighting = True
         pos = R.POS_TRUST[0]
-        side, quiet, last = 1, 0, hp
+        quiet, last, head = 0, hp, None
         try:
             for k in range(RUN_TRIES):
-                mons = sorted(find_monsters(fr), key=lambda m: math.hypot(*m["g"]))
-                near = [m for m in mons if math.hypot(*m["g"]) < RUN_CLEAR]
-                big = big_monster(fr)
-                if big:
-                    near = [big]
-                if quiet >= 1 and not near:
+                near = self._threats(fr)
+                if quiet >= 1 and k >= RUN_MIN and not near:
                     break
-                if near:                                         # ทิศตรงข้ามมอนทุกตัวที่อยู่ใกล้ (ตัวใกล้มีน้ำหนักมาก)
-                    vx = -sum(m["g"][0] / max(200.0, math.hypot(*m["g"])) ** 2 for m in near)
-                    vz = -sum(m["g"][1] / max(200.0, math.hypot(*m["g"])) ** 2 for m in near)
-                else:                                            # ไม่เห็นมอนในภาพ = อยู่ข้างหลังกล้องหรือตัวบัง
-                    vx, vz = 0.6 * side, (1.0 if k % 2 else -1.0)
-                    side = -side
-                self.dev.joystick(vx, -vz, RUN_MS)
-                R.nap(0.1)
+                if head is None or self._ahead(head, near):      # เลือกทิศครั้งเดียว เปลี่ยนเฉพาะเมื่อมีมอนขวางทางหนี
+                    head = self._escape_dir(near, head)
+                before = fr.img
+                self.dev.joystick(head[0], -head[1], RUN_MS)
+                R.nap(0.05)
                 fr = self.dev.grab()
                 if fr is None:
                     break
                 cur = R.player_hp(fr) if R.sword_present(fr)[0] else None
-                R.log(f"[หนี] ครั้งที่ {k + 1} ทิศ {vx:+.4f},{vz:+.4f} มอนใกล้ {len(near)} เลือด {cur}")
+                stuck = R.frame_diff(before, fr.img) < R.STUCK_FRAME_DIFF
+                R.log(f"[หนี] ครั้งที่ {k + 1} ทิศ {math.degrees(math.atan2(head[0], head[1])):+.0f}° มอนใกล้ {len(near)} เลือด {cur}{' ติดของ' if stuck else ''}")
                 if cur is not None:
                     if cur < R.PANIC_HP:
                         self._panic(cur, fr)
                     quiet = quiet + 1 if cur >= last - 0.01 else 0
                     last = cur
+                if stuck:                                        # ชนเนิน/ก้อนหิน: เลี้ยว 70° แล้ววิ่งต่อ
+                    c, q = math.cos(1.22), math.sin(1.22)
+                    head = (head[0] * c - head[1] * q, head[0] * q + head[1] * c)
             if quiet == 0:
                 R.ui("👹 หนีไม่พ้น → เรียกสัตว์เลี้ยงแล้วสู้")
                 self._fight_back()
@@ -336,6 +335,62 @@ class CrystalOre(I.IronOre):
         self.black = []
         if getattr(self, "_area_armed", False):
             raise R.AreaOut("หนีมอน")
+
+    @staticmethod
+    def _threats(fr):
+        near = [m for m in find_monsters(fr) if math.hypot(*m["g"]) < RUN_CLEAR]
+        big = big_monster(fr)
+        return near + [big] if big else near
+
+    @staticmethod
+    def _escape_dir(near, old=None):
+        """ทิศหนี (ขวา, หน้า) = ตรงข้ามมอนใกล้ตัวรวมกัน (ตัวใกล้มีน้ำหนักมาก) ไม่เห็นมอน = มันอยู่หลังกล้อง -> วิ่งไปข้างหน้า"""
+        if not near:
+            return old or (0.0, 1.0)
+        vx = -sum(m["g"][0] / max(400.0, math.hypot(*m["g"])) ** 2 for m in near)
+        vz = -sum(m["g"][1] / max(400.0, math.hypot(*m["g"])) ** 2 for m in near)
+        n = math.hypot(vx, vz)
+        return (float(vx / n), float(vz / n)) if n > 1e-9 else (old or (0.0, 1.0))
+
+    @staticmethod
+    def _ahead(head, near):
+        for m in near:
+            d = math.hypot(*m["g"])
+            if d > 1.0 and (m["g"][0] * head[0] + m["g"][1] * head[1]) / d > 0.64:      # มอนอยู่ในกรวย ±50° ของทางหนี
+                return True
+        return False
+
+    # ------------------------------------------------------------ กลางคืนมอนเกิด: ไปยืนรอที่จุดเริ่ม
+    def _is_night(self):
+        m = self.clock.now_minutes()
+        return m is not None and (m >= NIGHT[0] or m < NIGHT[1])
+
+    def mine_one(self):
+        if self._is_night():
+            self._wait_night()
+        return super().mine_one()
+
+    def _wait_night(self):
+        R.ui(f"🌙 {R.fmt_min(self.clock.now_minutes())} ใกล้เวลามอนกลางคืน → กลับไปยืนรอที่จุดเริ่ม ถึง {R.fmt_min(NIGHT[1])}")
+        armed, self._area_armed = getattr(self, "_area_armed", False), False      # ระหว่างเดินกลับ/ยืนรอ โดนตีแล้วหนีเสร็จให้กลับมารอต่อ
+        t0 = time.time()
+        try:
+            away = True
+            while self._is_night() and time.time() - t0 < 600:
+                self._last_prog_t = time.time()
+                if away and self.search_pt:
+                    self.fast_walk(self.search_pt, 4, 12)
+                    away = False
+                n = len(self._hot)
+                self.frame(guard=False)
+                if len(self._hot) != n:                          # เพิ่งหนีมอนมา
+                    away = True
+                R.nap(1.5)
+        finally:
+            self._area_armed = armed
+            self._last_prog_t = time.time()
+        self.black = []
+        R.ui(f"☀️ {R.fmt_min(self.clock.now_minutes())} เช้าแล้ว → ขุดต่อ (รอไป {(time.time() - t0) / 60:.1f} นาที)")
 
     def _fight_back(self):
         self._pet(True)
