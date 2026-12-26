@@ -29,6 +29,9 @@ M_DL, M_DB, M_B, M_L = -16, -9, 124, 100    # มอน: มืดกว่า�
 M_AREA = 120
 SAFE_MS = 3400.0           # แร่ต้องห่างมอนอย่างน้อยเท่านี้ (หน่วย = ms ที่เดิน, 1000 = ~2.8 ช่องพิกัด) ยืนห่าง ~1450 ทั้งวันมอนไม่ตี
 PATH_MS = 2800.0           # ทางเดินไปหาแร่ต้องห่างมอนอย่างน้อยเท่านี้
+MON_K, MON_CAM = 1444.0, 4.0       # ขนาดมอนในภาพ -> ระยะ: ช่องพิกัด = 1444 / กว้าง(px) - 4 (มอนบนเนิน วัดจากพื้นได้ไกลเกินจริง 22 ช่อง ทั้งที่ห่างแค่ 4: 26 ธ.ค. 18:11)
+MS_UNIT = 357.0            # 1 ช่องพิกัด = เดินกี่ ms
+NEAR_BACK = 3.5            # กำลังขุดอยู่แล้วมอนใกล้กว่านี้ (ช่อง) = ถอยออกก่อนโดนตี
 RUN_MS = 3800              # หนีครั้งละกี่ ms (ยาวและทางเดียว: 26 ธ.ค. 17:24 หนีสั้นๆ เปลี่ยนทิศทุกครั้ง วนอยู่ที่เดิม เลือด 87%->21%)
 RUN_CLEAR = 4500.0         # หนีจนห่างมอนเท่านี้
 RUN_TRIES = 6
@@ -117,13 +120,18 @@ def find_monsters(fr):
     x1, y1, x2, y2 = [int(v * HALF) for v in fr.box((0, 325, 402, 412))]        # แถบชื่อเป้าฝั่งซ้าย
     m[y1:y2, max(0, x1):x2] = 0
     m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
-    m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))
+    m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((11, 11), np.uint8))
     out = []
     for x, y, w, h, a in cv2.connectedComponentsWithStats(m, connectivity=8)[2][1:]:
-        if a < M_AREA or w > 3.0 * h or h > 2.6 * w or a < 0.35 * w * h or y + h > 0.80 * m.shape[0]:
+        if a < M_AREA or w > 3.0 * h or h > 2.6 * w or a < 0.35 * w * h or a > 0.88 * w * h or y + h > 0.80 * m.shape[0]:      # เต็มกรอบพอดี = หน้าต่างเก็บของ/ปุ่ม ไม่ใช่มอน
+           
             continue
         base = (int((x + w / 2.0) / HALF), int((y + h) / HALF))
-        out.append({"bbox": tuple(int(v / HALF) for v in (x, y, w, h)), "base": base, "g": _ground(fr, *base)})
+        g, W = _ground(fr, *base), max(w, 0.95 * h) / HALF / fr.h * 720.0
+        n, by_size = math.hypot(*g), max(0.5, MON_K / W - MON_CAM) * MS_UNIT
+        if n > by_size:                                          # ตัวใหญ่ในภาพ = ใกล้จริง
+            g = (g[0] * by_size / n, g[1] * by_size / n)
+        out.append({"bbox": tuple(int(v / HALF) for v in (x, y, w, h)), "base": base, "g": g, "w": W, "units": min(n, by_size) / MS_UNIT})
     return out
 
 
@@ -154,9 +162,13 @@ def _seg_dist(p, q):
     return math.hypot(p[0] - t * q[0], p[1] - t * q[1])
 
 
-def danger(g, mons):
-    """แร่ที่ตำแหน่งพื้น g อันตรายไหม -> เหตุผล | None"""
+def danger(g, mons, base=None):
+    """แร่ที่ตำแหน่งพื้น g (ในภาพ base) อันตรายไหม -> เหตุผล | None"""
     for m in mons:
+        if base is not None:                                     # เทียบในภาพด้วยขนาดตัวมอน (กว้าง ~3.8 ช่อง): ใช้ได้แม้อยู่บนเนิน
+            x, _, w, _ = m["bbox"]
+            if x - 1.3 * w < base[0] < x + 2.3 * w and -1.1 * w < base[1] - m["base"][1] < 1.3 * w:
+                return "ใกล้มอน"
         if math.hypot(g[0] - m["g"][0], g[1] - m["g"][1]) < SAFE_MS:
             return "ใกล้มอน"
         if _seg_dist(m["g"], g) < min(PATH_MS, 0.85 * math.hypot(*m["g"])):      # ต้องเดินเข้าใกล้มอนกว่าตอนนี้ (เดินออกห่างได้)
@@ -203,7 +215,7 @@ def find_crystals(fr, names=None, profiles=None, safe=True):
         if not _on_sand(s, x, y, w, h, sand):
             R.GATE_LAST["ไม่ได้อยู่บนทราย"] = R.GATE_LAST.get("ไม่ได้อยู่บนทราย", 0) + 1
             continue
-        why = danger(_ground(fr, *base), mons)
+        why = danger(_ground(fr, *base), mons, base)
         if why:
             R.GATE_LAST[why] = R.GATE_LAST.get(why, 0) + 1
             continue
@@ -237,7 +249,7 @@ def install():
     I.EDGE_X = I.NEAR_TOWN_X = -1                   # ค่าพวกนี้เป็นเขตเมืองของทุ่งแร่เหล็ก ที่นี่ไม่มี
     R.AREA_FORBID, R.AREA_EXTRA = [], []
     R.LONG_TOWN = (-10 ** 6, 2.8)
-    R.AREA_RADIUS, R.PULL_BACK = 60, 45
+    R.AREA_RADIUS, R.PULL_BACK = 90, 75        # หนีมอนได้ไกล ~40 ช่อง ไม่ต้องรีบเดินย้อนผ่านมอนกลับมา
     R.TRASH_STONE = True                            # แร่นี้ให้หินด้วย: เต็มแล้วลบหิน ขุดต่อ (ผู้ใช้สั่ง 26 ธ.ค. 17:13)
     R.HOME_DEPOSIT = True                           # เต็มด้วยแร่จริง: วาร์ปกลับบ้าน ฝากกล่อง แล้วเดินกลับไปขุด
     R.DEPOSIT_ORES = tuple(R.DEPOSIT_ORES) + ("ore_bluecrystal",)
@@ -278,6 +290,14 @@ class CrystalOre(I.IronOre):
             return
         hp = R.player_hp(fr)
         prev, self._php = getattr(self, "_php", None), hp
+        if not getattr(self, "_safe_place", False) and time.time() - getattr(self, "_near_t", 0.0) > 0.8:
+            self._near_t = time.time()
+            m = min(find_monsters(fr), key=lambda q: q["units"], default=None)
+            self._near_n = getattr(self, "_near_n", 0) + 1 if m and m["units"] < NEAR_BACK and m["w"] > 150 else 0
+            if self._near_n >= 2:                                # เห็นใกล้ 2 ครั้งติด
+                self._near_n = 0
+                self._run_away(fr, prev or hp or 1.0, hp or 1.0, f"มอนอยู่ใกล้ {m['units']:.0f} ช่อง → ถอยออกก่อน")
+                return
         if hp is None or prev is None:
             return
         if hp >= R.PANIC_HP and prev - hp < R.FIGHT_DROP:
@@ -299,10 +319,10 @@ class CrystalOre(I.IronOre):
             return
         self._run_away(f2, prev, h2)
 
-    def _run_away(self, fr, prev, hp):
+    def _run_away(self, fr, prev, hp, why=None):
         """เดินหนีออกจากมอนที่ใกล้สุดจนพ้น -> พักจุดนี้ แล้วเริ่มรอบใหม่ / หนีไม่พ้นค่อยสู้"""
-        R.ui(f"🏃 โดนมอนตี เลือด {prev:.0%}→{hp:.0%} → เดินหนีก่อน")
-        R.save_event("hit", fr)
+        R.ui("🏃 " + (why or f"โดนมอนตี เลือด {prev:.0%}→{hp:.0%} → เดินหนีก่อน"))
+        R.save_event("back" if why else "hit", fr)
         self._fighting = True
         pos = R.POS_TRUST[0]
         quiet, last, head = 0, hp, None
@@ -419,6 +439,7 @@ class CrystalOre(I.IronOre):
             known = getattr(self, "home_pt", None)
             if c and ((p0 and math.hypot(c[0] - p0[0], c[1] - p0[1]) > 8) or (known and math.hypot(c[0] - known[0], c[1] - known[1]) < 12)):
                 self._set_home(c)
+                self._safe_place = True                          # อยู่บ้าน: ผนัง/ตู้สีเข้มไม่ใช่มอน
                 return True
         R.save_event("warp_fail", self.dev.grab())
         return False
@@ -434,6 +455,7 @@ class CrystalOre(I.IronOre):
 
     def _walk_to_field(self):
         """จากบ้านเดินไปจุดขุด -> ไปไม่ได้ = หยุดแบบยืนเฝ้าที่บ้าน"""
+        self._safe_place = False
         d = math.hypot(self.home_pt[0] - self.search_pt[0], self.home_pt[1] - self.search_pt[1]) if self.search_pt else 0
         if d > HOME_FAR:
             raise R.Stop(f"กลับบ้านแล้ว แต่บ้าน {self.home_pt} ห่างจุดขุด {d:.0f} ช่อง เดินกลับเองไม่ได้")
@@ -501,6 +523,7 @@ class CrystalOre(I.IronOre):
             ok = self.deposit_home()
         finally:
             self.dev.cam_start = None
+            self._safe_place = False
         if far:
             self.search_pt = field
             raise R.Stop(f"กลับบ้านแล้ว {'ฝากแร่แล้ว ' if ok else ''}แต่บ้าน {self.home_pt} ไกลจุดขุดเกินไป เดินกลับเองไม่ได้")
