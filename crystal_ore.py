@@ -33,13 +33,15 @@ RUN_MS = 3800              # หนีครั้งละกี่ ms (ยา�
 RUN_CLEAR = 4500.0         # หนีจนห่างมอนเท่านี้
 RUN_TRIES = 6
 RUN_MIN = 2                # หนีอย่างน้อยกี่ช่วง (~21 ช่องพิกัด)
-NIGHT = (23 * 60 + 10, 6 * 60 + 15)      # มอนกลางคืนเกิด 00:00-06:00 (ผู้ใช้บอก) เผื่อเวลาตีแร่ที่ค้างและเดินกลับ (1 นาทีจริง = 80 นาทีเกม)
+NIGHT = (23 * 60 + 10, 6 * 60 + 5)       # มอนกลางคืนเกิด 00:00-06:00 (ผู้ใช้บอก) เผื่อเวลาตีแร่ที่ค้างและร่ายวาร์ป (1 นาทีจริง = 80 นาทีเกม)
 HOT_SEC, HOT_R = 600.0, 12.0       # จุดที่โดนตี: ไม่กลับไปกี่วินาที / รัศมีกี่ช่อง
 
 # โซนปุ่ม/ข้อมูลบนจอ (อ้างอิง 1210x720) วัดจากภาพจริงที่จุดนี้: โซนของแร่เหล็กกว้างเกิน บังมอนกับแร่มุมซ้ายบน
 HUD = [(0, 0, 345, 85), (0, 85, 150, 150), (0, 205, 62, 382), (345, 0, 405, 52), (955, 0, 1210, 158), (930, 80, 965, 140),
        (940, 158, 1210, 222), (1040, 250, 1210, 292), (75, 465, 270, 625), (1000, 460, 1125, 620), (1135, 395, 1210, 465),
        (835, 400, 905, 470), (905, 310, 975, 375), (300, 535, 460, 580), (300, 582, 912, 720), (0, 690, 300, 720), (1100, 690, 1210, 720)]
+HOME_FAR = 140             # บ้านที่หินวาร์ปพาไปต้องห่างจุดขุดไม่เกินนี้ (ช่องพิกัด) ไกลกว่านี้ = คนละที่ ไม่เดินกลับเอง
+WALK_STEPS = 30            # เดินจากบ้านไปจุดขุดได้สูงสุดกี่ก้าว
 _CACHE = {"key": None}
 
 
@@ -233,7 +235,8 @@ def install():
     R.LONG_TOWN = (-10 ** 6, 2.8)
     R.AREA_RADIUS, R.PULL_BACK = 60, 45
     R.TRASH_STONE = True                            # แร่นี้ให้หินด้วย: เต็มแล้วลบหิน ขุดต่อ (ผู้ใช้สั่ง 26 ธ.ค. 17:13)
-    R.HOME_DEPOSIT = False                          # ยังไม่ได้ตั้งทางกลับกล่องที่นี่ -> เต็มแล้วหยุด
+    R.HOME_DEPOSIT = True                           # เต็มด้วยแร่จริง: วาร์ปกลับบ้าน ฝากกล่อง แล้วเดินกลับไปขุด
+    R.DEPOSIT_ORES = tuple(R.DEPOSIT_ORES) + ("ore_bluecrystal",)
     R.PET_ALWAYS = False                            # สัตว์เลี้ยงเดินไปยั่วมอนได้ -> เรียกเฉพาะตอนหนีไม่พ้น
     R.CHAR_EXCLUDE = (508, 262, 654, 575)           # ผม/มงกุฎสีฟ้าอยู่เหนือกรอบเดิม ถูกอ่านเป็นแร่แล้วเดินตรงไปชนมอน (26 ธ.ค. 17:18)
     R.find_rocks = find_crystals
@@ -249,6 +252,7 @@ class CrystalOre(I.IronOre):
         super().__init__(*a, **kw)
         self.mem = I.Memory(I.MEM_FILE)
         self._hot = []
+        self.home_pt = None
         R.ui(f"💎 บอทแร่คริสตัล: จำจุดแร่ไว้ {len(self.mem.spots)} จุด | เลี่ยงแร่ใกล้มอน โดนตีเดินหนีก่อน")
 
     def same_ore_color(self, fr, rock):
@@ -360,7 +364,7 @@ class CrystalOre(I.IronOre):
                 return True
         return False
 
-    # ------------------------------------------------------------ กลางคืนมอนเกิด: ไปยืนรอที่จุดเริ่ม
+    # ------------------------------------------------------------ กลางคืนมอนเกิด: วาร์ปกลับบ้าน เช้าค่อยเดินไปขุด
     def _is_night(self):
         m = self.clock.now_minutes()
         return m is not None and (m >= NIGHT[0] or m < NIGHT[1])
@@ -370,27 +374,91 @@ class CrystalOre(I.IronOre):
             self._wait_night()
         return super().mine_one()
 
+    def _read_pos_free(self):
+        """อ่านพิกัดหลังวาร์ป (ไม่อิงตำแหน่งเดิม) ลองทั้งแบบ x 4 หลักและ 5 หลัก -> (x, y) | None"""
+        keep = list(R.COORD_REFS)
+        try:
+            for ref in ((11442, 9325), (6339, 13453)):
+                got = {}
+                for _ in range(4):
+                    R.COORD_REFS[:] = [ref, ref]
+                    c = R.read_coords_fast(self.dev.grab())
+                    if c:
+                        got[c] = got.get(c, 0) + 1
+                        if got[c] >= 2:
+                            return c
+                    R.nap(0.3)
+        finally:
+            R.COORD_REFS[:] = keep
+        return None
+
+    def _warp_home(self, why):
+        """กดหินวาร์ปช่อง 7 กลับบ้าน (โดนตีตอนร่าย = วาร์ปไม่ติด หนีก่อนแล้วกดใหม่) -> True ถึงบ้าน | False ไม่สำเร็จ"""
+        p0 = self._read_pos_free() or R.POS_TRUST[0]
+        for k in range(3):
+            n = len(self._hot)
+            fr = self.frame(guard=False, fast=True)
+            R.ui(f"🌀 {why} → กดหินวาร์ปกลับบ้าน" + (f" (ครั้งที่ {k + 1})" if k else ""))
+            self.dev.tap(*fr.A("warp_slot"))
+            t0 = time.time()
+            while time.time() - t0 < 15.0 and len(self._hot) == n:      # frame() เช็กเลือดระหว่างร่าย
+                self.frame(guard=False, fast=True)
+                R.nap(0.5)
+            if len(self._hot) != n:
+                continue
+            for _ in range(8):                                   # รอฉากโหลด
+                if R.sword_present(self.dev.grab())[0]:
+                    break
+                R.nap(1.0)
+            c = self._read_pos_free()
+            R.log(f"[วาร์ป] {p0} -> {c}")
+            known = getattr(self, "home_pt", None)
+            if c and ((p0 and math.hypot(c[0] - p0[0], c[1] - p0[1]) > 8) or (known and math.hypot(c[0] - known[0], c[1] - known[1]) < 12)):
+                self._set_home(c)
+                return True
+        R.save_event("warp_fail", self.dev.grab())
+        return False
+
+    def _set_home(self, c):
+        self.home_pt = c
+        R.HOME_WARP_PT = R.HOME_EXIT_PT = c
+        if self.search_pt:
+            R.MINE_PT = self.search_pt
+        R.set_coord_ref(c)
+        self.nav.last = c
+        self._pitch_t = 0.0
+
+    def _walk_to_field(self):
+        """จากบ้านเดินไปจุดขุด -> ไปไม่ได้ = หยุดแบบยืนเฝ้าที่บ้าน"""
+        d = math.hypot(self.home_pt[0] - self.search_pt[0], self.home_pt[1] - self.search_pt[1]) if self.search_pt else 0
+        if d > HOME_FAR:
+            raise R.Stop(f"กลับบ้านแล้ว แต่บ้าน {self.home_pt} ห่างจุดขุด {d:.0f} ช่อง เดินกลับเองไม่ได้")
+        if d > 8:
+            R.ui(f"🚶 เดินจากบ้านไปจุดขุด ({d:.0f} ช่อง)")
+            for _ in range(2):
+                if self.fast_walk(self.search_pt, 8, WALK_STEPS):
+                    return
+            raise R.Stop("กลับบ้านแล้ว แต่เดินไปจุดขุดไม่ถึง")
+
     def _wait_night(self):
-        R.ui(f"🌙 {R.fmt_min(self.clock.now_minutes())} ใกล้เวลามอนกลางคืน → กลับไปยืนรอที่จุดเริ่ม ถึง {R.fmt_min(NIGHT[1])}")
-        armed, self._area_armed = getattr(self, "_area_armed", False), False      # ระหว่างเดินกลับ/ยืนรอ โดนตีแล้วหนีเสร็จให้กลับมารอต่อ
+        R.ui(f"🌙 {R.fmt_min(self.clock.now_minutes())} ใกล้เวลามอนกลางคืน → กลับบ้าน รอถึง {R.fmt_min(NIGHT[1])}")
+        armed, self._area_armed = getattr(self, "_area_armed", False), False
         t0 = time.time()
         try:
-            away = True
+            home = self._warp_home("หลบมอนกลางคืน")
+            if not home:
+                R.ui("⚠️ วาร์ปกลับบ้านไม่สำเร็จ → ยืนรอตรงนี้ โดนตีจะหนี")
             while self._is_night() and time.time() - t0 < 600:
                 self._last_prog_t = time.time()
-                if away and self.search_pt:
-                    self.fast_walk(self.search_pt, 4, 12)
-                    away = False
-                n = len(self._hot)
                 self.frame(guard=False)
-                if len(self._hot) != n:                          # เพิ่งหนีมอนมา
-                    away = True
                 R.nap(1.5)
+            R.ui(f"☀️ {R.fmt_min(self.clock.now_minutes())} เช้าแล้ว → ไปขุดต่อ (รอไป {(time.time() - t0) / 60:.1f} นาที)")
+            if home:
+                self._walk_to_field()
         finally:
             self._area_armed = armed
             self._last_prog_t = time.time()
         self.black = []
-        R.ui(f"☀️ {R.fmt_min(self.clock.now_minutes())} เช้าแล้ว → ขุดต่อ (รอไป {(time.time() - t0) / 60:.1f} นาที)")
 
     def _fight_back(self):
         self._pet(True)
@@ -413,14 +481,30 @@ class CrystalOre(I.IronOre):
         R.ui(f"👹 จบการสู้ (เลือด {last if last is None else format(last, '.0%')})")
 
     def go_bag_box(self, *a, **kw):
-        """กระเป๋าเต็ม: ห้ามกดหินวาร์ป (พาไปบ้านฝั่งแร่เหล็ก) -> เดินกลับจุดเริ่ม (ข้างกล่อง Crystal Locker) แล้วหยุดรอผู้ใช้"""
+        """กระเป๋าเต็ม -> ลบหินแล้วขุดต่อ / เต็มด้วยแร่จริง -> วาร์ปกลับบ้าน ฝากกล่อง แล้วเดินกลับไปขุด"""
         if R.TRASH_STONE and self.trash_when_full():
             return
         self._save_stats(end="bag_full")
-        R.ui("🎒 กระเป๋าเต็มด้วยแร่ → เดินกลับจุดเริ่มข้างกล่อง")
         R.save_event("bagfull", self.frame(guard=False, fast=True))
-        ok = self.fast_walk(self.search_pt, 4, 15) if self.search_pt else False
-        raise R.Stop("กลับบ้านแล้ว กระเป๋าเต็ม รอเก็บของเข้ากล่อง" if ok else "กระเป๋าเต็ม เดินกลับกล่องไม่ถึง")
+        if not self._warp_home("กระเป๋าเต็มด้วยแร่"):
+            raise R.Stop("กระเป๋าเต็ม วาร์ปกลับบ้านไม่สำเร็จ")
+        field = self.search_pt
+        far = bool(field) and math.hypot(self.home_pt[0] - field[0], self.home_pt[1] - field[1]) > HOME_FAR
+        if far:                                                  # บ้านคนละที่กับทุ่งแร่: ฝากอย่างเดียว ไม่เดินออก
+            self.search_pt = R.MINE_PT = self.home_pt
+        self.dev.cam_start = R.HOME_CAM_START
+        try:
+            ok = self.deposit_home()
+        finally:
+            self.dev.cam_start = None
+        if far:
+            self.search_pt = field
+            raise R.Stop(f"กลับบ้านแล้ว {'ฝากแร่แล้ว ' if ok else ''}แต่บ้าน {self.home_pt} ไกลจุดขุดเกินไป เดินกลับเองไม่ได้")
+        if not ok:
+            raise R.Stop("กลับบ้านแล้ว แต่ฝากกล่องไม่สำเร็จ")
+
+    def next_ore_pt(self, default):
+        return self.search_pt or default
 
     def _return_home(self, why, count=True):
         if why.startswith("หนีมอน"):                              # เพิ่งหนีมา อย่าเดินกลับเข้าไปหามอน
