@@ -43,6 +43,7 @@ HOT_SEC, HOT_R = 600.0, 12.0       # จุดที่โดนตี: ไม�
 HUD = [(0, 0, 345, 85), (0, 85, 150, 150), (0, 205, 62, 382), (345, 0, 405, 52), (955, 0, 1210, 158), (930, 80, 965, 140),
        (940, 158, 1210, 222), (1040, 250, 1210, 292), (75, 465, 270, 625), (1000, 460, 1125, 620), (1135, 395, 1210, 465),
        (835, 400, 905, 470), (905, 310, 975, 375), (300, 535, 460, 580), (300, 582, 912, 720), (0, 690, 300, 720), (1100, 690, 1210, 720)]
+HOME_PT, FIELD_PT = (11449, 9332), (11430, 9317)      # จุดที่หินวาร์ปพามา (บ้านทะเลทราย) / จุดเริ่มที่ผู้ใช้เลือกในทุ่ง ใช้เมื่อเริ่มรันจากที่บ้าน
 HOME_FAR = 140             # บ้านที่หินวาร์ปพาไปต้องห่างจุดขุดไม่เกินนี้ (ช่องพิกัด) ไกลกว่านี้ = คนละที่ ไม่เดินกลับเอง
 WALK_STEPS = 30            # เดินจากบ้านไปจุดขุดได้สูงสุดกี่ก้าว
 _CACHE = {"key": None}
@@ -273,6 +274,10 @@ class CrystalOre(I.IronOre):
         self.mem = I.Memory(I.MEM_FILE)
         self._hot = []
         self.home_pt = None
+        p = self.search_pt
+        if p and math.hypot(p[0] - HOME_PT[0], p[1] - HOME_PT[1]) < 10:      # เริ่มรันจากที่บ้าน: ออกไปทุ่งก่อน (กลางคืนรอที่บ้าน)
+            self.search_pt, self._start_home = FIELD_PT, True
+            self.home_pt, self._safe_place = HOME_PT, True
         R.ui(f"💎 บอทแร่คริสตัล: จำจุดแร่ไว้ {len(self.mem.spots)} จุด | เลี่ยงแร่ใกล้มอน โดนตีเดินหนีก่อน")
 
     def same_ore_color(self, fr, rock):
@@ -402,6 +407,9 @@ class CrystalOre(I.IronOre):
     def mine_one(self):
         if self._is_night():
             self._wait_night()
+        elif getattr(self, "_start_home", False):
+            self._walk_to_field()
+        self._start_home = False
         return super().mine_one()
 
     def _read_pos_free(self):
@@ -478,7 +486,7 @@ class CrystalOre(I.IronOre):
         armed, self._area_armed = getattr(self, "_area_armed", False), False
         t0 = time.time()
         try:
-            home = self._warp_home("หลบมอนกลางคืน")
+            home = getattr(self, "_start_home", False) or self._warp_home("หลบมอนกลางคืน")
             if not home:
                 R.ui("⚠️ วาร์ปกลับบ้านไม่สำเร็จ → ยืนรอตรงนี้ โดนตีจะหนี")
             while self._is_night() and time.time() - t0 < 600:
