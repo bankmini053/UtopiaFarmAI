@@ -4379,7 +4379,7 @@ class RockLoop:
             self.search_pt = MINE_PT
         self._last_prog_t = time.time()
         self.fast_walk(HOME_EXIT_PT, 4, 7, first_ms=1200)        # exit1: ลงบันไดก่อน (ก้าวทดสอบสั้น กันเดินเข้าบ้าน)
-        if not self.fast_walk(self.next_ore_pt(self.search_pt), 10, 10):
+        if not self.fast_walk(self.next_ore_pt(self.search_pt), 10, 16):
             self._return_home("ฝากแร่เสร็จ กลับจุดขุด", count=False)
         self._last_prog_t = time.time()
         return True
@@ -5857,11 +5857,14 @@ class RockLoop:
             ui(f"━━ รอบ {r} │ ตี {self.stats['ตีสำเร็จ']} │ เก็บ {self.stats['เก็บ']} │ บ้าน {self.stats['กลับบ้านสำเร็จ']} ━━")
             if getattr(self, "bag_full", False) or (bag_state(self.frame(guard=False, fast=True)) == "full" and self._bag_full_confirm()):
                 self.go_bag_box()
-            if r == 1 and self.search_pt and math.hypot(self.search_pt[0] - MINE_PT[0], self.search_pt[1] - MINE_PT[1]) <= AREA_RADIUS:
+            if r == 1 and self.search_pt and math.hypot(self.search_pt[0] - MINE_PT[0], self.search_pt[1] - MINE_PT[1]) <= max(
+                    AREA_RADIUS, math.hypot(HOME_WARP_PT[0] - MINE_PT[0], HOME_WARP_PT[1] - MINE_PT[1]) + 26):
                 p0, self.search_pt = self.search_pt, MINE_PT       # walk3: ศูนย์กลางพื้นที่ = กลางดงแร่เสมอ (เดิมใช้จุดที่เริ่มรัน เริ่มข้างบ้านแล้วโดนดึงกลับมาข้างบ้าน)
                 if math.hypot(p0[0] - HOME_WARP_PT[0], p0[1] - HOME_WARP_PT[1]) < 26:
                     ui("🚶 เริ่มจากที่บ้าน → เดินไปดงแร่ก่อน")
-                    self.fast_walk(self.next_ore_pt(MINE_PT), 10, 10)
+                    q = self.next_ore_pt(MINE_PT)
+                    if not self.fast_walk(q, 10, 16, first_ms=1200):
+                        self.fast_walk(q, 10, 16)
             self._restore_tilt()
             self._pull_back()
             self.go_search()
