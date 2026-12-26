@@ -88,16 +88,22 @@ class Watch:
     def turn_round(self):
         """หมุนกล้องรอบตัว 6 ช่วง (ตัวละครไม่ขยับ)"""
         R.ui("🎥 หมุนกล้องดูรอบตัว")
-        for k in range(1, 7):
-            for _ in range(2):
-                self.dev.camera_drag(R.CAM_DRAG_PX * 1.5, 0, R.CAM_DRAG_MS)
-                R.nap(0.2)
-            R.nap(1.0)
+        for k in range(1, 5):                                    # ดูภาพจริง 26 ธ.ค.: ช่วงละ 90° ครบรอบ = 4 ช่วง
+            self.turn90()
             self.shot(f"r{k}")
 
-    def run(self, minutes):
+    def turn90(self):
+        for _ in range(2):
+            self.dev.camera_drag(R.CAM_DRAG_PX * 1.5, 0, R.CAM_DRAG_MS)
+            R.nap(0.2)
+        R.nap(1.0)
+
+    def run(self, minutes, turn=0, rounds=False):
+        self.look()
+        for _ in range(turn):
+            self.turn90()
         t0 = time.time()
-        next_round = t0 + 20.0
+        next_round = t0 + 20.0 if rounds else t0 + 1e9
         n = 0
         R.ui(f"👀 ยืนดูและจับภาพ {minutes} นาที (ครบวันในเกม) ไม่เดิน ไม่ตี")
         while time.time() - t0 < minutes * 60:
@@ -119,19 +125,22 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", choices=["run", "stop"])
     ap.add_argument("--min", type=int, default=19)
+    ap.add_argument("--turn", type=int, default=0, help="ก่อนเริ่ม หมุนกล้องกี่ช่วง (ช่วงละ 90°)")
+    ap.add_argument("--rounds", action="store_true", help="หมุนกล้องดูรอบตัวเป็นช่วงๆ ด้วย")
     a = ap.parse_args()
     if a.cmd == "stop":
         open(R.STOP_FILE, "w").close()
         return
     for f in glob.glob(os.path.join(R.DEBUG_DIR, "events", "*.jpg")):
-        os.remove(f)
+        if "_watch_" not in f:
+            os.remove(f)
     R.QUIET = True
     dev = R.Device()
     R.log(f"รูท: {dev.root_ok()}")
     R._to_file("", "=" * 20 + " เริ่มรัน " + "=" * 20)
     R.install_stop_handlers()
     try:
-        Watch(dev).run(a.min)
+        Watch(dev).run(a.min, min(a.turn, 3), a.rounds)
     except R.Stop as e:
         R.ui(f"⏹ หยุด: {e}")
     except KeyboardInterrupt:
