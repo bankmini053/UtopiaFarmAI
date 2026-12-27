@@ -1575,6 +1575,13 @@ def name_verdict(text, period, strict=None):
     return "unknown"
 
 
+def name_clear(text, period):
+    """name0: มีช่องไหนอ่านได้ใกล้ชื่อแร่ทั้งชื่อจริงๆ ไหม (OCR พื้นหญ้าได้ตัวอักษรมั่วๆ 'mie/mimmimir' ก็เคยผ่านเป็น mine)"""
+    segs = [" ".join("".join(ch if ch.isalpha() else " " for ch in g.lower()).split()) for g in (text or "").split("|")]
+    return any(3 <= len(g) <= 24 and difflib.SequenceMatcher(None, "iron mine", g).ratio() >= 0.7 for g in segs) \
+        or any(k in g for g in segs if len(g) <= 24 for k in ORE_NAME_KEYWORDS.get(period, []) if len(k) >= 4)
+
+
 def find_pick_all_white(fr):
     """ปุ่ม Pick All แบบขาว (หน้าต่างเก็บของเครื่องใหม่): ปุ่มสี่เหลี่ยมขาวคู่ข้างกัน Cancel(ซ้าย) | Pick All(ขวา) -> (x, y) ของ Pick All"""
     x1, y1, x2, y2 = fr.box((300, 300, 920, 620))
@@ -5435,6 +5442,9 @@ class RockLoop:
             if bar["engaged"]:
                 name = read_target_name(fr, bar)
                 v = name_verdict(name, self.period)
+                if v == "ore" and bar["hp"] <= 0.02 and not name_clear(name, self.period):
+                    log(f"[ตี] เลือด 0% และชื่อเป็นตัวอักษรมั่ว '{name[:60]}' -> ไม่นับว่าโดน")
+                    v = "unknown"                                # name0: 28 ธ.ค. 00:31 ไม่มีแถบเป้าเลย แต่นับว่าโดน แล้วกดเก็บของเปล่า 25 วิ
                 false_bar = v == "unknown" and bar["hp"] <= 0.02      # fix79: แถบ "ติด" แต่ชื่ออ่านไม่ออกและเลือด 0% = อ่านผิด (กรอบ UI/เลขดาเมจ) ไม่ใช่ตีโดน
                 if NAME_TILT and self.cam.ok and not false_bar and (v == "unknown" or (v == "bad" and self.period != "night")):
                     v, name = self.reread_name_tilted(name, v)   # ตีโดนแล้ว (แถบเลือดขึ้น) แต่ชื่อไม่ชัด/อ่านว่าไม่ใช่แร่ตอนกลางวัน -> ก้มกล้องอ่านซ้ำก่อนตัดสิน
