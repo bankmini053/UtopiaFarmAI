@@ -2776,6 +2776,24 @@ def heads_to_forbid(p0, p1):
     return any(x1 <= x <= x2 and y1 <= y <= y2 for x1, y1, x2, y2 in AREA_FORBID)
 
 
+_T_LOAD = time.time()             # reload1: เวลาที่โหลดโค้ดชุดนี้
+
+
+def reload_cmd(argv, pos, t_load, mtime=os.path.getmtime):
+    """reload1: มีโค้ดใหม่ลงเครื่องหลังเริ่มรันไหม -> คำสั่งเริ่มตัวเองใหม่ (เปลี่ยน --pos เป็น pos) | None"""
+    files = [os.path.join(BASE_DIR, f) for f in ("rock_loop.py", "iron_ore.py")] + [os.path.abspath(argv[0])]
+    if max(mtime(f) for f in files) <= t_load + 1:
+        return None
+    for f in files:                                            # ไฟล์เสีย/ลงไม่ครบ = ใช้ชุดเดิมต่อ
+        with open(f, encoding="utf-8") as h:
+            compile(h.read(), f, "exec")
+    a = list(argv)
+    if "--pos" not in a or a.index("--pos") + 1 >= len(a):
+        return None
+    a[a.index("--pos") + 1] = f"{pos[0]},{pos[1]}"
+    return [sys.executable] + a
+
+
 def area_state(c, home):
     """fix79: พิกัดนี้ยังอยู่ในพื้นที่ขุดไหม -> (ระดับ, เหตุผล): 0 ปกติ / 1 ห่างเกิน PULL_BACK (ดึงกลับต้นรอบ) / 2 ห่างเกิน AREA_RADIUS (หลุด) / 3 เขตต้องห้าม (หยุด)"""
     if not c or not home:
@@ -4401,12 +4419,29 @@ class RockLoop:
         self.eat_if_hungry(force=True)
         if not self.search_pt or math.hypot(self.search_pt[0] - HOME_WARP_PT[0], self.search_pt[1] - HOME_WARP_PT[1]) < 20:
             self.search_pt = MINE_PT
+        self._reload_if_new()
         self._last_prog_t = time.time()
         self.fast_walk(HOME_EXIT_PT, 4, 7, first_ms=1200)        # exit1: ลงบันไดก่อน (ก้าวทดสอบสั้น กันเดินเข้าบ้าน)
         if not self.fast_walk(self.next_ore_pt(self.search_pt), 10, 16):
             self._return_home("ฝากแร่เสร็จ กลับจุดขุด", count=False)
         self._last_prog_t = time.time()
         return True
+
+    def _reload_if_new(self):
+        """reload1: ฝากของเสร็จ ยืนอยู่บ้านปลอดภัย -> ถ้ามีโค้ดใหม่ลงเครื่องแล้ว เริ่มตัวเองใหม่ด้วยโค้ดนั้น (ไม่ต้องหยุดบอทกลางทุ่ง)"""
+        try:
+            cmd = reload_cmd(sys.argv, HOME_WARP_PT, _T_LOAD)
+        except Exception as e:
+            log(f"[โค้ดใหม่] ใช้ชุดเดิมต่อ: {type(e).__name__}: {e}")
+            return
+        if not cmd:
+            return
+        ui("🔄 มีโค้ดใหม่ → เริ่มบอทใหม่จากที่บ้าน")
+        try:
+            sys.stdout.flush()
+            os.execv(cmd[0], cmd)
+        except OSError as e:
+            log(f"[โค้ดใหม่] เริ่มใหม่ไม่ได้ {e}")
 
     def go_box(self):
         if not self.box_pt:
