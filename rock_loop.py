@@ -1656,6 +1656,7 @@ def banner_present(fr):
     return False
 
 
+PICK_RED_FULL = 180           # axe2: พิกเซลแดงขั้นต่ำของแถบขวานพังจริง (จอ 1280x720)
 _PICK_DBG = [(0, 0, 0)]
 
 
@@ -1685,6 +1686,8 @@ def pickaxe_state(fr):
     orange = int(((H >= 10) & (H <= 34) & (S > 130) & (V > 120)).sum())
     red = int((((H <= 9) | (H >= 171)) & (S > 130) & (V > 130)).sum())
     _PICK_DBG[0] = (green, orange, red)
+    if green >= 6 and red < PICK_RED_FULL and green >= 1.5 * red:   # axe2: ขวานพังจริงแถบแดงเต็ม (วัดได้ 320-335) แดงนิดเดียวปนเขียว = ตัวละคร/กระรอกอยู่หลังช่องโปร่งใส (15, 49, 104)
+        return "ok"
     if red >= 6 and red >= orange:                           # แดงต้องเช็กก่อนเขียว: หญ้าหลังช่องของโปร่งใสนับเป็นเขียวหลอก (ทำให้ตีมือเปล่าไม่ซ่อม)
         return "broken"
     if green >= 6 and green >= orange:
