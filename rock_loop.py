@@ -4541,7 +4541,7 @@ class RockLoop:
     def _turn_k(self, new=None):
         """ตัวคูณระยะหมุนกล้อง (1.0 = CAM_SCAN_SHIFT ต่อ 60°) เรียนรู้จากทิศที่เดินได้จริง เก็บข้ามรอบรัน"""
         if new is not None:
-            self._tk = max(0.6, min(1.7, new))
+            self._tk = max(0.65, min(1.05, new))
             try:
                 with open(TURN_K_FILE, "w") as f:
                     json.dump({"k": round(self._tk, 3)}, f)
@@ -4550,7 +4550,7 @@ class RockLoop:
         elif getattr(self, "_tk", None) is None:
             try:
                 with open(TURN_K_FILE) as f:
-                    self._tk = max(0.6, min(1.7, float(json.load(f)["k"])))
+                    self._tk = max(0.65, min(1.05, float(json.load(f)["k"])))      # cam2: ค่าจริงเครื่องนี้ 0.78-0.86 กันค่าที่เรียนเพี้ยนตอนเดินวน (27 ธ.ค.)
             except Exception:
                 self._tk = 1.0
         return self._tk
