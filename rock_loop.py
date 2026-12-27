@@ -2799,7 +2799,7 @@ TOWN_AHEAD = 25                   # town1: แร่ที่ยังเห็�
 TOWN_FAR = 270
 
 
-def heads_to_forbid(p0, p1):
+def heads_to_forbid(p0, p1, ahead=TOWN_AHEAD):
     """town1: เดินจาก p0 มา p1 แล้วถ้าเดินต่อทิศเดิมอีก TOWN_AHEAD หน่วยจะเข้าเขตต้องห้าม (เมือง) ไหม"""
     if not p0 or not p1:
         return False
@@ -2807,7 +2807,7 @@ def heads_to_forbid(p0, p1):
     d = math.hypot(dx, dy)
     if not 3 <= d <= 40:                                       # ยังไม่ขยับ / เลขอ่านเพี้ยน
         return False
-    x, y = p1[0] + dx / d * TOWN_AHEAD, p1[1] + dy / d * TOWN_AHEAD
+    x, y = p1[0] + dx / d * ahead, p1[1] + dy / d * ahead
     return any(x1 <= x <= x2 and y1 <= y <= y2 for x1, y1, x2, y2 in AREA_FORBID)
 
 
@@ -5251,7 +5251,9 @@ class RockLoop:
             # hud1: เดินเฉียงหลายก้าวแล้วยังไกล ก็นับ (27 ธ.ค. 15:03 เดินเฉียง 10 ก้าวตามแร่ฝั่งเมือง ระยะลดแค่ 323->295)
             if town_p0 and (long_n >= 1 or step >= 3) and dist > TOWN_FAR * fr.sy and getattr(self, "_area_armed", False):
                 p_ = read_coords_fast(fr)
-                if heads_to_forbid(town_p0, p_):               # town1: เดินตามแร่ฝั่งเมืองจนถูกเรียกกลับ เสียครั้งละ 2-3 นาที -> เลิกตั้งแต่ต้นทาง กลับกลางทุ่ง
+                # town2: มองไปแค่ระยะที่แร่อยู่จริง (27 ธ.ค. 20:17 แร่ห่าง ~8 หน่วย ที่ x 6366 ยังตีได้ แต่เลิกตามเพราะเผื่อ 25 หน่วย เสีย 35 วิ)
+                ahead = min(TOWN_AHEAD, 4 + math.hypot(*to_ground(dx / fr.sy, dy / fr.sy)) / 1000.0 * LONG_TOWN[1])
+                if heads_to_forbid(town_p0, p_, ahead):               # town1: เดินตามแร่ฝั่งเมืองจนถูกเรียกกลับ เสียครั้งละ 2-3 นาที -> เลิกตั้งแต่ต้นทาง กลับกลางทุ่ง
                     log(f"[เดิน] แร่ไกล {dist:.0f} ทางเมือง {town_p0} -> {p_} เลิกตาม")
                     raise AreaOut("แร่ที่เห็นอยู่ฝั่งเมือง")
             if switch_n < 3 and dist > 150 * fr.sy:                # เดินไปหาก้อนไกล แต่มีก้อนอื่นใกล้ตัวกว่าชัดเจน (เดินผ่านข้างๆ) -> เปลี่ยนมาตีก้อนนั้น
