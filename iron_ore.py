@@ -37,6 +37,7 @@ R.TRASH_STONE = True      # trash1: กระเป๋าเต็ม -> ลบ�
 R.AREA_EXTRA = [(6428, 13488, 35), (6425, 13452, 38)]   # area2/area3: ทุ่งฝั่งตะวันออก (ภาพจริง 25 ธ.ค. 17:29, 18:11-18:16 แร่เยอะ แต่โดนเรียกกลับ 3 ครั้ง ครั้งละ ~1 นาที)
 NEAR_TOWN_X = 6361        # edge2: x ต่ำกว่านี้ = ชิดเมือง
 DRY_SEC = 50                    # away1: ไม่ได้แร่นานเท่านี้ (วินาที) ตอนอยู่ชิดเมือง = ย้ายที่
+DRY_EDGE_X, DRY_EDGE_SEC = 6360, 25      # edge4: ชิดเมืองมาก + หมุนหารอบที่ 2 แล้ว = ย้ายเร็วขึ้น (วัด 27 ธ.ค.: ตีที่ x 6350-59 ก้อนถัดไปใช้ 83 วิ ที่อื่น ~48)
 LEFT_BONUS = 3.0          # คะแนนพิเศษของจุดที่ยังมีแร่เหลือ
 
 SPOT_MERGE = 6.0          # จุดที่ห่างกันไม่เกินนี้ (หน่วยพิกัด) = จุดแร่เดียวกัน
@@ -304,9 +305,12 @@ class IronOre(R.RockLoop):
         (26 ธ.ค. 05:27-05:34 วนที่เดิม 7 นาทีได้ 2 ก้อน) ทำได้ครั้งเดียวต่อแร่หนึ่งก้อน"""
         k = len(self._collect_ts)
         dry = _now() - (self._collect_ts[-1] if k else self._t0)
-        if MEMORY_WALK and self.search_pt and dry > DRY_SEC and getattr(self, "_away_k", None) != k:
+        self._scan_n = getattr(self, "_scan_n", 0) + 1 if getattr(self, "_scan_k", None) == k else 1
+        self._scan_k = k
+        again = self._scan_n >= 2 and dry > DRY_EDGE_SEC
+        if MEMORY_WALK and self.search_pt and (dry > DRY_SEC or again) and getattr(self, "_away_k", None) != k:
             p0 = self._pos_now()
-            if p0 and p0[0] < NEAR_TOWN_X + 4 <= self.search_pt[0]:
+            if p0 and p0[0] < (NEAR_TOWN_X + 4 if dry > DRY_SEC else DRY_EDGE_X) and NEAR_TOWN_X + 4 <= self.search_pt[0]:
                 self._away_k = k
                 t0 = self.return_pt(self.search_pt)
                 R.ui(f"🧠 {dry:.0f} วิแล้วยังไม่ได้แร่แถวขอบเมือง ({p0[0]},{p0[1]}) → ย้ายไปทุ่งตะวันออก {t0[0]},{t0[1]}")
