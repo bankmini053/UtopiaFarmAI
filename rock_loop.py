@@ -273,6 +273,7 @@ CAM_SWEEP_STEPS = 14          # กวาดซ้ายกี่ครั้ง
 CAM_CENTER_BAND = 85          # หินอยู่ห่างกลางจอไม่เกินนี้ (px อ้างอิง) = 'อยู่กลาง' เดินตรงได้
 CAM_ALIGN_MAX = 4             # หมุนปรับเข้าหาหินไม่เกินกี่ครั้งต่อก้าว
 CAM_MAX_SHIFT = 260           # ฉากขยับต่อครั้งไม่เกินนี้ (px) กันวัดสลับรอบ (ROI กว้าง ~750)
+CAM_RATIO_OK = (0.75, 1.6)     # cam3: เดิม 0.45-2.2 กว้างไป (27 ธ.ค. 20:43 กลางคืนที่บ้านวัดได้ 60/-67px ควร ~122 -> หันเกินไป 2 เท่า หมุนหาแร่ข้ามไปครึ่งรอบ)
 CAM_MIN_SHIFT = 6.0           # ฉากต้องขยับอย่างน้อยกี่px ถึงนับว่ากล้องหมุน
 CAM_FILE = os.path.join(DEBUG_DIR, "camera_cal.json")
 CAM_SCENE_ROI = (250, 70, 1000, 290)     # ส่วนฉากไกล (ท้องฟ้า/ต้นไม้) ใช้วัดการหมุน ไม่โดน UI/ตัวละคร
@@ -2538,11 +2539,14 @@ class Camera:
                     rs.append(dx / d)
             rx, _, _ = scene_shift(start, self.settle())
             log(f"[กล้อง] ไป-กลับแล้ว คลาดจากจุดเดิม {rx:+.0f}px (รอบ {attempt + 1})")
-            if prev and len(rs) == 2 and not all(0.45 <= r_ / prev <= 2.2 for r_ in rs):
+            if prev and len(rs) == 2 and not all(CAM_RATIO_OK[0] <= r_ / prev <= CAM_RATIO_OK[1] for r_ in rs):
                 # cam1: ยืนข้างบ้าน/ฉากมีแต่หญ้า วัดได้ -21/+13px (ควร +122/-122) แล้วเอาไปใช้ -> หันผิดทิศ เดินวน (27 ธ.ค. 16:14)
                 log(f"[กล้อง] วัดได้ {rs[0]:+.2f}/{rs[1]:+.2f} ต่างจากค่าที่ใช้ได้ {prev:+.2f} มาก = วัดพลาด ไม่ใช้")
                 rs = []
             if len(rs) == 2 and rs[0] * rs[1] > 0:
+                if prev and not 0.8 <= float(np.median(rs)) / prev <= 1.25:      # cam3: ใช้ได้แต่คลาด -> ไม่ขยับค่าหลักไกลเกิน
+                    self.ratio, self.ratio_dir = prev, {}
+                    return True
                 self.ratio = float(np.median(rs))
                 self.ratio_dir = {-1: rs[0], 1: rs[1]}                 # ลากซ้าย(-110)/ขวา(+110) ได้อัตราไม่เท่ากัน เก็บแยกทิศ
                 return True
