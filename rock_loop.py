@@ -2522,6 +2522,7 @@ class Camera:
 
     def verify(self):
         """หมุนกล้องซ้าย แล้วหมุนกลับขวา (วัดทุกครั้งหลังฉากนิ่ง) เช็กว่ายังหมุนได้ และกลับที่เดิมไหม -> True/False"""
+        prev = self.ratio                                 # ค่าที่ใช้ได้จริงมาก่อน
         for attempt in range(2):
             start = scene_gray(self._snap())
             rs = []
@@ -2532,12 +2533,20 @@ class Camera:
                     rs.append(dx / d)
             rx, _, _ = scene_shift(start, self.settle())
             log(f"[กล้อง] ไป-กลับแล้ว คลาดจากจุดเดิม {rx:+.0f}px (รอบ {attempt + 1})")
+            if prev and len(rs) == 2 and not all(0.45 <= r_ / prev <= 2.2 for r_ in rs):
+                # cam1: ยืนข้างบ้าน/ฉากมีแต่หญ้า วัดได้ -21/+13px (ควร +122/-122) แล้วเอาไปใช้ -> หันผิดทิศ เดินวน (27 ธ.ค. 16:14)
+                log(f"[กล้อง] วัดได้ {rs[0]:+.2f}/{rs[1]:+.2f} ต่างจากค่าที่ใช้ได้ {prev:+.2f} มาก = วัดพลาด ไม่ใช้")
+                rs = []
             if len(rs) == 2 and rs[0] * rs[1] > 0:
                 self.ratio = float(np.median(rs))
                 self.ratio_dir = {-1: rs[0], 1: rs[1]}                 # ลากซ้าย(-110)/ขวา(+110) ได้อัตราไม่เท่ากัน เก็บแยกทิศ
                 return True
             if attempt == 0:
                 ui("🎥 วัดไม่ชัด ลองหมุนทดสอบอีกรอบ")
+        if prev:
+            self.ratio, self.ratio_dir = prev, {}
+            ui(f"🎥 วัดไม่ชัด → ใช้อัตราเดิม {prev:+.2f}")
+            return True
         return False
 
     def ensure(self):
@@ -5964,8 +5973,8 @@ class RockLoop:
                 if math.hypot(p0[0] - HOME_WARP_PT[0], p0[1] - HOME_WARP_PT[1]) < 26:
                     ui("🚶 เริ่มจากที่บ้าน → เดินไปดงแร่ก่อน")
                     q = self.next_ore_pt(MINE_PT)
-                    if not self.fast_walk(q, 10, 16, first_ms=1200):
-                        self.fast_walk(q, 10, 16)
+                    if not self.fast_walk(q, 20, 16, first_ms=1200):       # cam1: เข้าทุ่งแล้ว (ห่าง 20) เริ่มหาแร่เลย เดิมต้องถึงจุดเป๊ะ วนข้ามแร่ที่เห็นอยู่
+                        self.fast_walk(q, 20, 16)
             self._restore_tilt()
             self._pull_back()
             self.go_search()
