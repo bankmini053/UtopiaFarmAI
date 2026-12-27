@@ -5716,6 +5716,17 @@ class RockLoop:
         ui("⚠️ ตีนานเกินกำหนด")
         return "timeout"
 
+    def _still_alive(self):
+        """pick5: เห็นแถบเป้ามีเลือด > 5% ตรงกัน 2 ภาพ และไม่เห็นรูปมือ -> แร่ยังไม่แตก"""
+        for i in range(2):
+            fr = self.frame(fast=True)
+            b = read_target_bar(fr)
+            if not b["engaged"] or b["hp"] <= 0.05 or find_hand(fr):
+                return False
+            if i == 0:
+                nap(0.4)
+        return True
+
     def collect(self):
         """เลือดหมด/มือขึ้น -> กดบริเวณรูปมือรัวๆ (วนจุดกดรอบๆ ตำแหน่งที่ตรวจเจอ/ตำแหน่งเดา) จนหน้าต่าง Pick All ขึ้น แล้วกด Pick All
         (ตัวตรวจมือเคยพลาดจุดไปราว 30-50px และมือเดิมหายเองได้ ไม่ใช้ 'มือหาย' เป็นหลักฐานว่าเก็บแล้ว)"""
@@ -5761,6 +5772,9 @@ class RockLoop:
             if got:                                              # pick2: เก็บกองแรกไปแล้ว กดต่อรอบเดียวไม่มีอีก = จบ (เดิมกดต่ออีก 2 รอบ เสีย ~15 วิ)
                 self._extra_pick = False
                 break
+            if self._still_alive():                               # pick5: แถบเลือดแร่ยังอยู่ = ยังไม่แตก ไม่ต้องกดเก็บต่ออีก 3 รอบ (28 ธ.ค. 01:54 เสีย 18 วิ)
+                log("[เก็บ] แถบเลือดแร่ยังอยู่ -> เลิกกดเก็บ")
+                return False
         if not got:
             ui("⚠️ กดรัวแล้วไม่เจอ Pick All (เซฟภาพ debug/nopick.png)")
             self._pet_trouble("กดมือแล้วไม่เจอ Pick All")
