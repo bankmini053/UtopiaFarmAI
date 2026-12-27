@@ -104,6 +104,10 @@ CHAR_NEAR_ZONE = (500, 255, 800, 590)  # fix79: รอบตัวละคร �
 CHAR_NEAR_SMALL = 90                   # ก้อน "เล็กกว่านี้" (px อ้างอิง) ที่อยู่ในโซนนั้นและฐานต่ำกว่า y=340 = ของที่ติดตัวละคร (แร่จริงที่ใกล้ขนาดนั้นต้องใหญ่กว่า ~100px)
 ROCK_MAX_SAT, ROCK_MAX_VAL = 50, 125   # หินจริง: สีอิ่มตัว ~30 สว่างเฉลี่ย 70-125 / ลำต้นปาล์ม: อิ่มตัว 54-75 สว่าง 130-156
 ROCK_MIN_Y = 150
+# hud1: โซนปุ่มขวาบนใน UI_EXCLUDE สูงเกินปุ่มจริง (ปุ่มจบที่ y 218) ก้อนใกล้ที่อยู่หลังปุ่มเลยมองไม่เห็น แล้วไปเล็งก้อนไกล (27 ธ.ค. 15:03)
+# -> มองรอบสองเฉพาะมุมนี้ด้วยกรอบที่พอดีปุ่ม แล้วเติมก้อนที่รอบแรกไม่เห็น
+HUD_TIGHT = [(0, 0, 1210, 218), (1050, 255, 1210, 293), (0, 0, 900, 720), (0, 380, 1210, 720)]
+HUD_ROW_Y = 218                        # hud1: ขอบล่างของแถวปุ่มขวาบน (ถ้วย กล่อง กระเป๋า)
 # --- fix79: ตัวตรวจ "แร่จริง" ก่อนล็อกเป้า (ขนาด/รูปทรง/สี) ตัดลำต้นขาว/กระจกบ้าน/เนินเขาสีน้ำเงิน/หินทรายที่เคยถูกอ่านเป็นแร่แล้วเดินไล่จนหลุดพื้นที่ ---
 ORE_GATE = True
 ORE_SIZE_GATE = False                                          # (ปิด: กลุ่มแร่หลายก้อนติดกันเป็นก้อนใหญ่ได้ และมุมกล้องแต่ละเครื่อง/ท่าต่างกัน เกณฑ์ขนาดตามตำแหน่งจึงตัดแร่จริงทิ้งด้วย)
@@ -894,8 +898,20 @@ def rock_rank(r):
 
 def find_rocks(fr, names, profiles):
     """-> (รายการหินเรียงใกล้->ไกล, มาสก์) แต่ละก้อน {'base','bbox','area','dist'}"""
-    m = rock_mask(fr.img, names, profiles)
-    for b in list(UI_EXCLUDE) + [CHAR_EXCLUDE]:
+    m0 = rock_mask(fr.img, names, profiles)
+    GATE_LAST.clear()
+    rocks, m = _find_rocks(fr, names, m0.copy(), list(UI_EXCLUDE) + [CHAR_EXCLUDE])
+    more, _ = _find_rocks(fr, names, m0, HUD_TIGHT)
+    for r in more:
+        x, y, w, h = r["bbox"]
+        if all(x + w < q["bbox"][0] or x > q["bbox"][0] + q["bbox"][2] or y + h < q["bbox"][1] or y > q["bbox"][1] + q["bbox"][3] for q in rocks):
+            rocks.append(r)
+    rocks.sort(key=rock_rank)
+    return rocks, m
+
+
+def _find_rocks(fr, names, m, exclude):
+    for b in exclude:
         x1, y1, x2, y2 = fr.box(b)
         m[max(0, y1):y2, max(0, x1):x2] = 0
     k = max(3, int(5 * fr.sy))
@@ -905,7 +921,6 @@ def find_rocks(fr, names, profiles):
     feet = fr.A("char_feet")
     hsv_all = None
     rocks = []
-    GATE_LAST.clear()
     for i in range(1, n):
         x, y, w, h, a = [int(v) for v in st[i]]
         if a < 260 * fr.sx * fr.sy or a > 90000 * fr.sx * fr.sy:
@@ -930,6 +945,12 @@ def find_rocks(fr, names, profiles):
         base = (x + w // 2, y + h)
         if base[1] < ROCK_MIN_Y * fr.sy:
             continue
+        if x + w > 925 * fr.sx and abs(y - int(HUD_ROW_Y * fr.sy)) <= 4:      # hud1: ถูกแถวปุ่มขวาบนตัดหัว = แยกลำต้นไม้ (ตรงดิ่ง) ออกจากแร่ (ฐานบานออก)
+            c_ = lab[y:y + h, x:x + w] == i
+            top_, bot_ = c_[:max(2, h // 6)].sum(1).mean(), c_[h // 2:].sum(1).max()
+            if w < 1.05 * h or w < 60 * fr.sx or h < 28 * fr.sy or top_ > 0.8 * bot_:
+                GATE_LAST["ต้นไม้หลังปุ่ม"] = GATE_LAST.get("ต้นไม้หลังปุ่ม", 0) + 1
+                continue
         if CHAR_NEAR_SMALL and w < CHAR_NEAR_SMALL * fr.sx and h < CHAR_NEAR_SMALL * fr.sy and base[1] >= 340 * fr.sy:
             zx1, zy1, zx2, zy2 = fr.box(CHAR_NEAR_ZONE)
             if zx1 <= x + w / 2.0 <= zx2 and zy1 <= base[1] <= zy2:
@@ -5189,7 +5210,8 @@ class RockLoop:
                 log(f"[เดิน] ระยะกระโดด {diag_prev:.0f}->{dist:.0f} หลังเดินเฉียง = คนละก้อน เลิกตาม")
                 ui("🔁 ก้อนที่เล็งหายไป ไม่ตามก้อนไกล → หาใหม่รอบตัว")
                 return None
-            if town_p0 and long_n >= 1 and dist > TOWN_FAR * fr.sy and getattr(self, "_area_armed", False):
+            # hud1: เดินเฉียงหลายก้าวแล้วยังไกล ก็นับ (27 ธ.ค. 15:03 เดินเฉียง 10 ก้าวตามแร่ฝั่งเมือง ระยะลดแค่ 323->295)
+            if town_p0 and (long_n >= 1 or step >= 3) and dist > TOWN_FAR * fr.sy and getattr(self, "_area_armed", False):
                 p_ = read_coords_fast(fr)
                 if heads_to_forbid(town_p0, p_):               # town1: เดินตามแร่ฝั่งเมืองจนถูกเรียกกลับ เสียครั้งละ 2-3 นาที -> เลิกตั้งแต่ต้นทาง กลับกลางทุ่ง
                     log(f"[เดิน] แร่ไกล {dist:.0f} ทางเมือง {town_p0} -> {p_} เลิกตาม")
