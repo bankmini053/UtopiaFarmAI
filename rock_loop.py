@@ -1694,7 +1694,7 @@ def pickaxe_state(fr):
     orange = int(((H >= 10) & (H <= 34) & (S > 130) & (V > 120)).sum())
     red = int((((H <= 9) | (H >= 171)) & (S > 130) & (V > 130)).sum())
     _PICK_DBG[0] = (green, orange, red)
-    if green >= 6 and red < PICK_RED_FULL and green >= 1.5 * red:   # axe2: ขวานพังจริงแถบแดงเต็ม (วัดได้ 320-335) แดงนิดเดียวปนเขียว = ตัวละคร/กระรอกอยู่หลังช่องโปร่งใส (15, 49, 104)
+    if green >= 6 and red < PICK_RED_FULL and (green >= 1.5 * red or green >= 40):   # axe2: ขวานพังจริงแถบแดงเต็ม (วัดได้ 320-335) แดงนิดเดียวปนเขียว = ตัวละคร/กระรอกอยู่หลังช่องโปร่งใส (15, 49, 104)
         return "ok"
     if red >= 6 and red >= orange:                           # แดงต้องเช็กก่อนเขียว: หญ้าหลังช่องของโปร่งใสนับเป็นเขียวหลอก (ทำให้ตีมือเปล่าไม่ซ่อม)
         return "broken"
@@ -5721,7 +5721,7 @@ class RockLoop:
         for i in range(2):
             fr = self.frame(fast=True)
             b = read_target_bar(fr)
-            if not b["engaged"] or b["hp"] <= 0.05 or find_hand(fr):
+            if not b["engaged"] or b["hp"] <= 0.05 or (b["hp"] > 0.6 and find_hand(fr)):     # pick6: เลือดเหลือน้อย = ก้อนที่ตีอยู่ แม้เห็นรูปมือของก้อนข้างๆ (28 ธ.ค. 05:10)
                 return False
             if i == 0:
                 nap(0.4)
