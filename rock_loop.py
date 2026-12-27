@@ -3101,6 +3101,7 @@ REFILL = (("use_food", "อาหาร", 6), ("use_crystal", "คริสต�
 BOX_ZONE = (575, 105, 985, 700)        # ช่องของในกล่อง (ขวา)
 OPEN_TPL_THR = 0.60
 MYBAG_TPL_THR = 0.60
+BAG_X = (1168, 27)                     # bagx1: กลางปุ่ม X ของหน้ากระเป๋า (วัดจากภาพจริง 27 ธ.ค.)
 CLOSE_X = (1182, 26)                   # ปุ่ม X ขาวมุมขวาบน ปิดหน้าต่างกล่อง
 BOX_WORDS = {"sell": ("sell", "sel", "ell"), "locker": ("locker", "crystal", "lock", "ocker", "cryst", "rystal")}
 TARGET_BAR = (60, 300, 430, 390)       # แถบชื่อเป้าหมายซ้ายจอ: ชื่อกล่องที่ค้างอยู่ตรงนี้ไม่ใช่ป้ายในฉาก
@@ -4096,14 +4097,16 @@ class RockLoop:
 
     def _close_bag(self):
         """กด X ขวาบนจนกลับหน้าเกม -> True | False"""
-        for k in range(5):
+        for k in range(9):
             fr = self.frame(guard=False, fast=True)
             if sword_present(fr)[0]:
                 return True
-            c = find_tpl(fr, "close_x", (900, 0, 1210, 75), 0.6)
-            if k % 2 == 1:                                          # หน้ายืนยันค้างบังอยู่ -> ปิดหน้านั้นก่อน
-                c = find_tpl(fr, "close_x", (680, 110, 900, 230), 0.6) or c
-            self.dev.tap(*((c[1], c[2]) if c else (int(CLOSE_X[0] * fr.sx), int(CLOSE_X[1] * fr.sy))))
+            # bagx1: X ของกระเป๋าอยู่มุมขวาสุดที่เดิมเสมอ หาเฉพาะตรงนั้น (27 ธ.ค. 08:23 แถบบนโปร่งใส เห็นหลังคาบ้านข้างหลังคล้าย X
+            # กดผิดจุดซ้ำ 5 ครั้งแล้วออกจากเกมเอง) และสลับกดจุดตายตัวเสมอ ไม่พึ่งรูปอย่างเดียว
+            c = find_tpl(fr, "close_x", (1140, 0, 1210, 75), 0.6) if k % 3 == 0 else None
+            if k % 3 == 1:                                          # หน้ายืนยันค้างบังอยู่ -> ปิดหน้านั้นก่อน
+                c = find_tpl(fr, "close_x", (680, 110, 900, 230), 0.6)
+            self.dev.tap(*((c[1], c[2]) if c else (int(BAG_X[0] * fr.sx), int(BAG_X[1] * fr.sy))))
             nap(1.0)
         return sword_present(self.frame(guard=False, fast=True))[0]
 

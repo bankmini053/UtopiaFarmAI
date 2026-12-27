@@ -73,7 +73,7 @@ def look(img):
     m = match(img, "start", (0.70, 0.70, 1.0, 0.95), 0.6)
     if m or any(R._like("adventure", g, 0.75) for g in words(img, (0.76, 0.76, 0.96, 0.88))):
         return "start", (m[1:] if m else (int(0.861 * w), int(0.82 * h)))
-    c = R.find_tpl(fr, "close_x", (1080, 0, 1210, 75), 0.6)
+    c = R.find_tpl(fr, "close_x", (1140, 0, 1210, 75), 0.6)
     if c:
         return "news", c[1:]
     return "unknown", None
