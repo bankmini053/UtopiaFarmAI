@@ -5861,7 +5861,7 @@ class RockLoop:
                 fr = self.frame(guard=False, fast=True)
             if pickaxe_state(fr) not in ("broken", "low", "empty"):
                 ui("🔧 ซ่อมขวานแล้ว")
-                self._low_skip_until = time.time() + 1200        # axe1: ซ่อมครั้งหนึ่งใช้ได้ 60+ นาที แดงภายใน 20 นาที = อ่านสีผิด (27 ธ.ค. 07:32 ซ่อม 07:39 อ่านแดงอีก)
+                self._low_skip_until = time.time() + 2400        # axe4: ซ่อมครั้งหนึ่งใช้ได้ 55-73 นาที แดงภายใน 40 นาที = อ่านสีผิด (27 ธ.ค. 07:32 ซ่อม 07:39 อ่านแดงอีก)
                 return True
         if not opened_any:                                       # pick3: หน้าต่างซ่อมไม่ขึ้นเลย = เกมถือว่าขวานยังไม่พัง (อ่านสีผิด) -> ตีต่อ ไม่หยุดบอท
             got = self.stats["เก็บ"]
