@@ -5667,7 +5667,7 @@ class RockLoop:
                         d.tap(*fr.A("pickaxe_slot"))
                         nap(1.2)
                         if repair_dialog_open(self.frame(guard=False, fast=True)):      # ขวานพังพอดี: ให้ขั้นตอนซ่อมทำต่อ
-                            self.repair_pickaxe()
+                            self.repair_pickaxe(force=True)      # axe3: หน้าต่างซ่อมขึ้นเอง = พังจริงแน่ ไม่สนช่วงพักซ่อม
                         last_hp = bar["hp"]
                         continue
             if last_hp is not None and bar["hp"] >= last_hp - 0.01:
@@ -5795,17 +5795,21 @@ class RockLoop:
             ui(f"🍲 กินแล้ว (อาหาร {f2 * 100:.0f}% น้ำ {w2 * 100:.0f}%)" if f2 is not None else "🍲 กินแล้ว")
         return True
 
-    def repair_pickaxe(self):
+    def repair_pickaxe(self, force=False):
         """ขวานแดง: กดช่องขวาน -> รอหน้าต่างซ่อมขึ้น -> กด Fix -> รอ -> กด Equip Now (ตำแหน่งปุ่มเดียวกัน) -> ปิดถ้ายังค้าง"""
         d = self.dev
+        if force:                                                # axe3: 27 ธ.ค. 20:00 อ่านแดงผิด -> พักซ่อม 5 นาที แล้วขวานพังจริงใน 1 นาที หน้าต่างซ่อมขึ้นแล้วแต่ไม่กด ตีมือเปล่า 4 นาที
+            self._low_skip_until = 0
         if time.time() < getattr(self, "_low_skip_until", 0):
             return False
         opened_any = False
         for attempt in range(REPAIR_MAX_FAILS):
             ui(f"🔧 ขวานแดง ซ่อม ({attempt + 1}/{REPAIR_MAX_FAILS})")
             fr = self.frame(guard=False, fast=True)
-            opened = False
-            for tap_n in range(2):                               # กดช่องขวานแดง 1 หรือ 2 ครั้ง หน้าต่างซ่อมถึงจะขึ้น
+            opened = bool(repair_dialog_open(fr))                # axe3: ขึ้นอยู่แล้ว ไม่ต้องกดช่องขวานซ้ำ
+            if opened:
+                opened_any, self._noopen_n = True, 0
+            for tap_n in range(0 if opened else 2):                               # กดช่องขวานแดง 1 หรือ 2 ครั้ง หน้าต่างซ่อมถึงจะขึ้น
                 d.tap(*fr.A("pickaxe_slot"))
                 for _ in range(3):
                     nap(REPAIR_WAIT / 2)
