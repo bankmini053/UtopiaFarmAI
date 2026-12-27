@@ -179,6 +179,8 @@ ATTACK_TRY_DIST = 0           # (เดิม) ระยะจากเส้น
 EAT_ENABLED = True            # หลอดอาหารหรือน้ำเหลือ 0 -> กดช่องอาหาร (food_slot) 1 ครั้ง
 EAT_EMPTY_FILL = 0.15         # สัดส่วนแถบขาวที่ถือว่า "หมด"
 EAT_COOLDOWN = 25.0           # กินแล้วรออย่างน้อยกี่วินาทีก่อนเช็กใหม่
+FOOD_HOME = False             # foodhome1: อาหารในช่อง 2 หมด -> กลับบ้านหยิบจากกล่องก่อน (ฝากแร่ด้วย) ไม่มีจริงค่อยหยุด (บอทแร่เหล็กเปิดใช้)
+FOOD_HOME_AGAIN = 1200.0      # ไปหยิบแล้วยังไม่ได้กินภายในเวลานี้ = ไม่ไปซ้ำ หยุดเลย
 EAT_CHECK_EVERY = 4.0         # เช็กหลอดทุกกี่วินาที
 SLOT1_AT_HP = 0.0            # เลือดเป้าเหลือไม่เกินนี้: กดช่อง 1 (ขวาน) 1 ครั้งแบบช้าๆ แล้วตีปกติต่อ (0 = ปิด)
 REACH_LEVELS = (0.15,)          # ตีได้เฉพาะระดับ 'ชิดเท้า' (ฐานหินอยู่ ~15% จากเท้าตามแนวเท้า->หัว) ระดับหัว/กลางตีไม่โดน เดินเข้าอย่างเดียว
@@ -4091,9 +4093,26 @@ class RockLoop:
         except Exception as e:
             log(f"[จุดมองหา] ดึงกลับผิดพลาด {e!r}")
 
-    def go_bag_box(self):
+    def _start_hungry(self):
+        """foodhome1: เริ่มรันตอนหิวและช่อง 2 ว่าง -> กลับบ้านหยิบอาหารเลย ไม่ต้องรอกดพลาดครบ 2 ครั้งกลางทุ่ง"""
+        if not (FOOD_HOME and HOME_DEPOSIT and EAT_ENABLED):
+            return
+        self.eat_if_hungry(force=True)
+        if getattr(self, "_eat_fail", 0) >= 1:
+            self._food_home_t, self._need_food, self._eat_fail = time.time(), True, 0
+            self._eat_at = time.time() + 150
+
+    def go_food_home(self):
+        """foodhome1: วาร์ปกลับบ้าน ฝากแร่ หยิบอาหารจากกล่อง กิน แล้วกลับไปขุดต่อ (ไม่มีอาหารจริง = deposit_home หยุดบอทเอง)"""
+        self._food_trip = True
+        try:
+            RockLoopBase.go_bag_box(self, "🍲 อาหารหมด → กดหินวาร์ปกลับบ้านไปหยิบจากกล่อง", "อาหารหมด — กลับบ้านแล้วแต่หยิบจากกล่องไม่สำเร็จ")
+        finally:
+            self._food_trip = self._need_food = False
+
+    def go_bag_box(self, msg="🎒 กระเป๋าเต็ม → กดหินวาร์ปกลับบ้าน", stop_msg="กระเป๋าเต็ม — กดหินวาร์ปกลับบ้านแล้ว รอเคลียร์ของ"):
         """กระเป๋าเต็ม (วงแหวนเหลือง) -> กดหินวาร์ปกลับบ้าน แล้วหยุดรอผู้ใช้เคลียร์ของ"""
-        ui("🎒 กระเป๋าเต็ม → กดหินวาร์ปกลับบ้าน")
+        ui(msg)
         try:
             fr = self.frame(guard=False, fast=True)
             log(f"[กระเป๋า] วัดวงแหวน: เส้นสีอุ่น {BAG_LAST.get('warm', 0):.0%} รางมืด {BAG_LAST.get('track', 0):.0%} เขียว {BAG_LAST.get('cool', 0):.0%} วงเหลือง {BAG_LAST.get('yellow', 0):.0%} ({BAG_LAST.get('n', 0)} มุม)")
@@ -4123,7 +4142,7 @@ class RockLoop:
                 log("[บ้าน] ฝากแร่พัง " + traceback.format_exc()[-800:].replace("\n", " / "))
             if ok:
                 return
-        raise Stop("กระเป๋าเต็ม — กดหินวาร์ปกลับบ้านแล้ว รอเคลียร์ของ")
+        raise Stop(stop_msg)
 
     def _close_bag(self):
         """กด X ขวาบนจนกลับหน้าเกม -> True | False"""
@@ -4445,11 +4464,18 @@ class RockLoop:
             return False
         self.bag_full = False
         self.stats["กลับบ้านสำเร็จ"] += 1
-        if moved == 0 or (bag_state(fr) == "full" and self._bag_full_confirm()):
+        trip = getattr(self, "_food_trip", False)
+        if (moved == 0 and not trip) or (bag_state(fr) == "full" and self._bag_full_confirm()):
             ui("⚠️ ฝากแร่แล้วกระเป๋ายังเต็ม (มีของอื่นเต็มกระเป๋า)")
             return False
         ui("✅ ฝากแร่เสร็จ → กลับไปขุดต่อ")
+        if trip:
+            self._eat_at = self._eat_fail = 0
         self.eat_if_hungry(force=True)
+        if trip and self._eat_fail:                              # ยืนอยู่บ้าน: ลองอีกครั้งเดียว ไม่ได้ก็หยุดตรงนี้ ไม่ออกไปกลางทุ่งทั้งที่ไม่มีอาหาร
+            nap(2.0)
+            self._eat_at = 0
+            self.eat_if_hungry(force=True)
         if not self.search_pt or math.hypot(self.search_pt[0] - HOME_WARP_PT[0], self.search_pt[1] - HOME_WARP_PT[1]) < 20:
             self.search_pt = MINE_PT
         self._reload_if_new()
@@ -5755,6 +5781,11 @@ class RockLoop:
             ui(f"⚠️ กดช่องอาหารแล้วหลอดอาหารยังหมด ({self._eat_fail}/2) อาหารหมด/ผิดช่อง?")
             self._eat_at = time.time() + 20
             if self._eat_fail >= 2:
+                if FOOD_HOME and HOME_DEPOSIT and now - getattr(self, "_food_home_t", -1e9) > FOOD_HOME_AGAIN:
+                    self._food_home_t, self._need_food, self._eat_fail = now, True, 0
+                    self._eat_at = time.time() + 150                 # ระหว่างทางกลับบ้านไม่ต้องกดช่องว่างซ้ำ
+                    ui("🍲 อาหารในช่อง 2 หมด → จบก้อนนี้แล้วกลับบ้านหยิบจากกล่อง")
+                    return False
                 raise Stop("อาหารหมด (กินแล้วหลอดอาหารไม่ขึ้น 2 ครั้ง)")
         else:
             self._eat_fail = 0
@@ -5967,6 +5998,10 @@ class RockLoop:
             ui(f"━━ รอบ {r} │ ตี {self.stats['ตีสำเร็จ']} │ เก็บ {self.stats['เก็บ']} │ บ้าน {self.stats['กลับบ้านสำเร็จ']} ━━")
             if getattr(self, "bag_full", False) or (bag_state(self.frame(guard=False, fast=True)) == "full" and self._bag_full_confirm()):
                 self.go_bag_box()
+            if r == 1:
+                self._start_hungry()
+            if getattr(self, "_need_food", False):
+                self.go_food_home()
             if r == 1 and self.search_pt and math.hypot(self.search_pt[0] - MINE_PT[0], self.search_pt[1] - MINE_PT[1]) <= max(
                     AREA_RADIUS, math.hypot(HOME_WARP_PT[0] - MINE_PT[0], HOME_WARP_PT[1] - MINE_PT[1]) + 26):
                 p0, self.search_pt = self.search_pt, MINE_PT       # walk3: ศูนย์กลางพื้นที่ = กลางดงแร่เสมอ (เดิมใช้จุดที่เริ่มรัน เริ่มข้างบ้านแล้วโดนดึงกลับมาข้างบ้าน)
@@ -6003,7 +6038,9 @@ class RockLoop:
             self.rock_limit = MAX_ROCK_GREF
             self.err_streak = 0
             self._restore_tilt()                                   # ตีเสร็จแล้ว ค่อยคืนกล้อง (ถ้าเจอแร่ตอนก้ม/เงยกล้อง)
-            if getattr(self, "bag_full", False):
+            if getattr(self, "_need_food", False):
+                self.go_food_home()
+            elif getattr(self, "bag_full", False):
                 self.go_bag_box()
             elif ok and TRASH_STONE and TRASH_TEST:
                 self.trash_test()
@@ -6015,6 +6052,9 @@ class RockLoop:
             self.go_search()
             if max_rounds and r >= max_rounds:
                 return
+
+
+RockLoopBase = RockLoop       # ตัวกลางเดิม (บอทแร่แต่ละชนิดแทนที่ชื่อ RockLoop ด้วยของตัวเอง)
 
 
 class ImageDevice(Device):
