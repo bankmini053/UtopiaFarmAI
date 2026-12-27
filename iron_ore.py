@@ -305,6 +305,8 @@ class IronOre(R.RockLoop):
         (26 ธ.ค. 05:27-05:34 วนที่เดิม 7 นาทีได้ 2 ก้อน) ทำได้ครั้งเดียวต่อแร่หนึ่งก้อน"""
         k = len(self._collect_ts)
         dry = _now() - (self._collect_ts[-1] if k else self._t0)
+        if getattr(self, "_trash_k", None) == k:                 # edge5: เวลาลบหิน ~30 วิ ไม่นับว่าหาแร่ไม่เจอ
+            dry -= self._trash_s
         self._scan_n = getattr(self, "_scan_n", 0) + 1 if getattr(self, "_scan_k", None) == k else 1
         self._scan_k = k
         again = self._scan_n >= 2 and dry > DRY_EDGE_SEC
@@ -380,7 +382,9 @@ class IronOre(R.RockLoop):
 
     # ----------------------------------------------------------------- จบรอบรัน -> จดผลเทียบ
     def go_bag_box(self, *a, **kw):
+        t0 = _now()
         if R.TRASH_STONE and self.trash_when_full():                # trash1: ลบหินแล้วขุดต่อ ไม่ต้องกลับบ้าน
+            self._trash_k, self._trash_s = len(self._collect_ts), _now() - t0
             return
         d = self._save_stats(end="bag_full")
         try:
