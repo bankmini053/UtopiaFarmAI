@@ -5701,6 +5701,8 @@ class RockLoop:
                 if pickaxe_state(fr) in ("broken", "low", "empty"):
                     self.repair_pickaxe()
                     continue
+                if bar["hp"] >= 0.9 and self._full_not_ore():
+                    return "lost"
                 ui("⛏ เลือดไม่ลด ขยับเข้าไปอีกนิด")
                 d.joystick(0, -1, 300)
             if SLOT1_AT_HP and not slot_done and bar["hp"] <= SLOT1_AT_HP:
@@ -5715,6 +5717,19 @@ class RockLoop:
                 d.burst(*fr.A("sword"), BURST_TAPS)
         ui("⚠️ ตีนานเกินกำหนด")
         return "timeout"
+
+    def _full_not_ore(self):
+        """pet9: ตีแล้วเลือดเป้าเต็มไม่ลด และอ่านชื่อ 2 ภาพไม่ใช่แร่ทั้งคู่ = ดาบไปล็อกสัตว์เลี้ยงของเรา (28 ธ.ค. 07:17 ตีกระรอก ~40 วิ)"""
+        for i in range(2):
+            fr = self.frame(fast=True)
+            b = read_target_bar(fr)
+            if not b["engaged"] or b["hp"] < 0.9 or name_verdict(read_target_name(fr, b), self.period) == "ore":
+                return False
+            if i == 0:
+                nap(0.4)
+        ui("🐿 เป้าเลือดเต็มและไม่ใช่ชื่อแร่ (น่าจะกระรอก) → เลิกตี หาแร่ใหม่")
+        self._pet_trouble("ดาบล็อกสัตว์เลี้ยง", sure=True)
+        return True
 
     def _still_alive(self):
         """pick5: เห็นแถบเป้ามีเลือด > 5% ตรงกัน 2 ภาพ และไม่เห็นรูปมือ -> แร่ยังไม่แตก"""
@@ -5977,6 +5992,8 @@ class RockLoop:
                             if name_verdict(nmx, self.period) == "bad":
                                 ui(f"🐔 เป้าไม่ใช่แร่ ({nmx[:18]}) → ไปหาแร่ก้อนอื่น")
                                 self._equip_t = time.time()
+                                break
+                            if bx["hp"] >= 0.9 and self._full_not_ore():
                                 break
                         except (Stop, AreaOut):
                             raise
