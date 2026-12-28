@@ -1305,6 +1305,7 @@ def _runs_longest(m):
 
 
 HP_FROM_LEFT = False                                             # crystal13: นับเลือดเฉพาะสีแดงที่ต่อเนื่องจากซ้าย (ลูกศรแดงข้างแร่ทับปลายขวาของแถบได้)
+HP_LEFT_RUN = False                    # bar1: นับเลือดเฉพาะแดงที่ต่อจากขอบซ้าย ไม่เปลี่ยนเกณฑ์สี (28 ธ.ค. 11:13 ไก่แดงหลังแถบว่าง อ่านเป็น 72% ตีเสียเปล่า ~40 วิ แร่หาย)
 
 
 def _left_run(cols, width):
@@ -1340,7 +1341,7 @@ def _white_line_bar(fr, strip, x1, y1, out):
     below_red = red[ya:yb, xa:xb + 1]
     cols = np.where(below_red.sum(axis=0) >= max(2, int(3 * fr.sy)))[0]
     dark = float((V[ya:yb, xa:xb + 1].mean(axis=0) < 140).mean())
-    if HP_FROM_LEFT and cols.size:
+    if (HP_FROM_LEFT or HP_LEFT_RUN) and cols.size:
         cols = _left_run(cols, xb - xa + 1)
         dark = 1.0                                       # เจอแดง (ลูกศร) = มีเป้าอยู่ แค่เลือดอาจหมดแล้ว
     if cols.size == 0 and dark < 0.7:
