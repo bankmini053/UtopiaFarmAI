@@ -5445,6 +5445,9 @@ class RockLoop:
                 if v == "ore" and bar["hp"] <= 0.02 and not name_clear(name, self.period):
                     log(f"[ตี] เลือด 0% และชื่อเป็นตัวอักษรมั่ว '{name[:60]}' -> ไม่นับว่าโดน")
                     v = "unknown"                                # name0: 28 ธ.ค. 00:31 ไม่มีแถบเป้าเลย แต่นับว่าโดน แล้วกดเก็บของเปล่า 25 วิ
+                elif v == "bad" and bar["hp"] <= 0.02 and name_verdict(name, self.period, strict=False) != "bad":
+                    log(f"[ตี] เลือด 0% และอ่านได้แต่ตัวอักษรมั่ว '{name[:60]}' -> ไม่นับว่าไม่ใช่หิน")
+                    v = "unknown"                                # name1: 28 ธ.ค. 08:27/08:31 ไม่มีแถบเป้า แร่อยู่ข้างตัว แต่เดินหนีไปหาใหม่ ~40 วิ
                 false_bar = v == "unknown" and bar["hp"] <= 0.02      # fix79: แถบ "ติด" แต่ชื่ออ่านไม่ออกและเลือด 0% = อ่านผิด (กรอบ UI/เลขดาเมจ) ไม่ใช่ตีโดน
                 if NAME_TILT and self.cam.ok and not false_bar and (v == "unknown" or (v == "bad" and self.period != "night")):
                     v, name = self.reread_name_tilted(name, v)   # ตีโดนแล้ว (แถบเลือดขึ้น) แต่ชื่อไม่ชัด/อ่านว่าไม่ใช่แร่ตอนกลางวัน -> ก้มกล้องอ่านซ้ำก่อนตัดสิน
